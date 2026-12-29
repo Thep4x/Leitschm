@@ -36,7 +36,7 @@ class QuickPanel:Panel {
                 widths[i]=w+U(p.Combo?22:12);
             }
         }finally{if(g!=null)g.Dispose();}
-        hot=-1;hint.SetToolTip(this,null);AutoScrollPosition=Point.Empty;ArrangeCells();
+        hot=-1;Cursor=Cursors.Default;hint.SetToolTip(this,null);AutoScrollPosition=Point.Empty;ArrangeCells();
     }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);ArrangeCells();}
     void ArrangeCells(){
@@ -62,7 +62,7 @@ class QuickPanel:Panel {
             if(r.Top>=e.ClipRectangle.Bottom)break;
             if(!e.ClipRectangle.IntersectsWith(r))continue;
             bool on=Picked(entries[i]);
-            g.FillRectangle(on?Brushes.Navy:Brushes.Gainsboro,r);
+            g.FillRectangle(on?Brushes.Navy:i==hot?Brushes.WhiteSmoke:Brushes.Gainsboro,r);
             Classic.Frame(g,r,on);
             if(entries[i].Combo){
                 int y=r.Top+(r.Height-U(7))/2;
@@ -75,15 +75,20 @@ class QuickPanel:Panel {
                 flags|TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.EndEllipsis);
         }
     }
-    public void InvalidateItem(Entry p){
-        int index=Array.IndexOf(entries,p);
+    void InvalidateCell(int index){
         if(index<0||index>=cells.Count)return;
         var r=cells[index];r.Offset(AutoScrollPosition);Invalidate(r);
+    }
+    public void InvalidateItem(Entry p){
+        InvalidateCell(Array.IndexOf(entries,p));
     }
     void UpdateHot(Point pt){
         int i=ClientRectangle.Contains(pt)?At(pt):-1;
         if(i==hot)return;
-        hot=i;
+        int prev=hot;hot=i;
+        InvalidateCell(prev);InvalidateCell(i);
+        var cur=i>=0?Cursors.Hand:Cursors.Default;
+        if(Cursor!=cur)Cursor=cur;
         hint.SetToolTip(this,i<0?null:entries[i].Body);
     }
     // Cells are ordered by row, including after reflow or filtering.
@@ -112,7 +117,10 @@ class QuickPanel:Panel {
     protected override void OnMouseLeave(EventArgs e){
         base.OnMouseLeave(e);
         if(hot<0)return;
-        hot=-1;hint.SetToolTip(this,null);
+        int prev=hot;hot=-1;
+        InvalidateCell(prev);
+        if(Cursor!=Cursors.Default)Cursor=Cursors.Default;
+        hint.SetToolTip(this,null);
     }
     protected override void OnScroll(ScrollEventArgs se){base.OnScroll(se);UpdateHot(PointToClient(Cursor.Position));}
     protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);UpdateHot(PointToClient(Cursor.Position));}

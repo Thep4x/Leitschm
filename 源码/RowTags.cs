@@ -97,7 +97,7 @@ class TagPicker:ToolStripDropDown {
 public partial class Window {
     TagPicker rowPicker;
     Entry rowPickerEntry;
-    int rowPickerColumn;
+    int rowPickerColumn,lastPickerIndex=-1,lastPickerColumn,rowPickerClosedTick;
     int ColumnLeft(int column){
         int w=list.ClientSize.Width,x=w-U(26);
         if(column<=2)x-=Math.Min(w/4,U(160));
@@ -123,6 +123,10 @@ public partial class Window {
         if(column==0)return false;
         int index=list.IndexFromPoint(pt);
         if(index<0||index>=list.Items.Count)return false;
+        if(index==lastPickerIndex&&column==lastPickerColumn&&(uint)(Environment.TickCount-rowPickerClosedTick)<250){
+            lastPickerIndex=-1;
+            return true;
+        }
         ShowTagPicker(index,column);
         return true;
     }
@@ -132,7 +136,11 @@ public partial class Window {
     }
     void OnRowPickerClosed(object s,ToolStripDropDownClosedEventArgs e){
         var picker=(TagPicker)s;
-        if(rowPicker==picker)rowPicker=null;
+        if(rowPicker==picker){
+            rowPicker=null;
+            if(e.CloseReason==ToolStripDropDownCloseReason.AppClicked)rowPickerClosedTick=Environment.TickCount;
+            else lastPickerIndex=-1;
+        }
         DeferDispose(picker);
     }
     void ShowTagPicker(int index,int column){
@@ -140,6 +148,7 @@ public partial class Window {
         if(rowPicker!=null)rowPicker.Close();
         rowPickerEntry=(Entry)list.Items[index];
         rowPickerColumn=column;
+        lastPickerIndex=index;lastPickerColumn=column;
         var picker=rowPicker=new TagPicker(rowPickerEntry,column==1,column==1?db.Groups.ToArray():AllTags,OnRowPickerCommit);
         picker.Closed+=OnRowPickerClosed;
         var r=list.GetItemRectangle(index);

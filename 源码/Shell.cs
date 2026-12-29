@@ -207,7 +207,7 @@ public partial class Window {
     }
     void Popup(ContextMenu m,Control c,Point p){
         bool before=suspended;suspended=true;
-        try{m.Show(c,p);}finally{DeferDispose(m);suspended=before;}
+        try{m.Show(c,p);}finally{SuppressToggleReopen(c);DeferDispose(m);suspended=before;}
     }
     ContextMenu TrayMenu(bool canCollapse){
         var m=new ContextMenu();m.MenuItems.Add(CmdMenu("打开 Leitschm",Cmd.Open));
@@ -230,6 +230,7 @@ public partial class Window {
         db.Joiner=v;if(picked.Count>1)RefreshBody();Persist();
     }
     void ShowOptions(){
+        if(ConsumeToggleReopen(optionsButton))return;
         var m=new ContextMenu();
         m.MenuItems.Add("复制后收起",OnToggleAfterCopy).Checked=db.AfterCopy;
         m.MenuItems.Add("写入后自动按回车",OnToggleAutoEnter).Checked=db.AutoEnter;

@@ -41,6 +41,27 @@ public class Classic : Form {
     protected virtual void Collapse(){Close();}
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
     [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeMsg { public IntPtr hwnd; public uint msg; public IntPtr w,l; public uint time; public Point pt; }
+    [DllImport("user32.dll")]static extern bool PeekMessage(out NativeMsg m,IntPtr h,uint min,uint max,uint remove);
+    [DllImport("user32.dll")]internal static extern short GetAsyncKeyState(int key);
+    Control suppressedToggle;
+    int suppressedToggleTick;
+    protected bool ConsumeToggleReopen(Control trigger){
+        if(suppressedToggle!=trigger)return false;
+        suppressedToggle=null;
+        return (uint)(Environment.TickCount-suppressedToggleTick)<500;
+    }
+    protected void SuppressToggleReopen(Control trigger){
+        if(!(trigger is Button)||!trigger.IsHandleCreated)return;
+        NativeMsg msg;
+        bool drained=false;
+        while(PeekMessage(out msg,trigger.Handle,0x201,0x203,1))drained=true;
+        if(trigger.Capture)SendMessage(trigger.Handle,0x001F,IntPtr.Zero,IntPtr.Zero);
+        if(!drained&&GetAsyncKeyState(1)<0&&trigger.ClientRectangle.Contains(trigger.PointToClient(Cursor.Position))){
+            suppressedToggle=trigger;suppressedToggleTick=Environment.TickCount;
+        }
+    }
     protected override void OnMouseDown(MouseEventArgs e){
         base.OnMouseDown(e);
         if(e.Button==MouseButtons.Left&&e.Y<U(26)){
@@ -69,6 +90,10 @@ public class Classic : Form {
         return Put(new ComboBox{DropDownStyle=editable?ComboBoxStyle.DropDown:ComboBoxStyle.DropDownList,IntegralHeight=true,MaxDropDownItems=15},x,y,w,24);
     }
     protected override bool ProcessCmdKey(ref Message m,Keys k){
+        if(k==(Keys.Control|Keys.A)){
+            var tb=ActiveControl as TextBoxBase;
+            if(tb!=null){tb.SelectAll();return true;}
+        }
         var cb=ActiveControl as ComboBox;
         if(cb!=null&&cb.DroppedDown&&(k==Keys.Escape||k==Keys.Enter))return base.ProcessCmdKey(ref m,k);
         if(k==Keys.Escape){Close();return true;}return base.ProcessCmdKey(ref m,k);
@@ -76,6 +101,9 @@ public class Classic : Form {
     public static bool Confirm(IWin32Window owner,string s){
         return MessageBox.Show(owner,s,"Leitschm",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     }
+#if CHECK
+    internal bool TestCmdKey(Keys k){Message m=new Message();return ProcessCmdKey(ref m,k);}
+#endif
 }
 public class Editor:Classic {
     public Entry Value;
@@ -100,7 +128,11 @@ public class Editor:Classic {
         Btn("取消",300,336,85,27,OnCloseClick);
         AcceptButton=save;
     }
-    void ShowTagMenu(object s,EventArgs e){if(tmenu.MenuItems.Count>0)tmenu.Show(pickTag,new Point(0,pickTag.Height));}
+    void ShowTagMenu(object s,EventArgs e){
+        if(ConsumeToggleReopen(pickTag)||tmenu.MenuItems.Count==0)return;
+        tmenu.Show(pickTag,new Point(0,pickTag.Height));
+        SuppressToggleReopen(pickTag);
+    }
     void OnPickTagItem(object s,EventArgs e){tag.Text=String.Join(" ",Entry.Split(tag.Text+" "+(string)((MenuItem)s).Tag));}
     void Save(object s,EventArgs e){
         if(title.Text.Trim()==""){title.Focus();return;}
@@ -110,6 +142,10 @@ public class Editor:Classic {
         Value.Tags=Entry.JoinTags(Entry.Split(tag.Text));Value.Combo=combo;Value.Mine=true;
         if(Value.Id==null)Value.Id=Guid.NewGuid().ToString("N");
         DialogResult=DialogResult.OK;
+    }
+    protected override bool ProcessCmdKey(ref Message m,Keys k){
+        if(k==(Keys.Control|Keys.S)||k==(Keys.Control|Keys.Enter)){Save(this,EventArgs.Empty);return true;}
+        return base.ProcessCmdKey(ref m,k);
     }
     protected override void OnShown(EventArgs e){base.OnShown(e);title.Focus();}
     protected override void OnFormClosed(FormClosedEventArgs e){base.OnFormClosed(e);tmenu.Dispose();}
@@ -204,6 +240,11 @@ public class GroupsDialog:Classic {
             g!="未分类");
         if(pick==RemoveChoice.Cancel)return;
         db.RemoveGroup(g,pick==RemoveChoice.WithItems);Reset();
+    }
+    protected override bool ProcessCmdKey(ref Message m,Keys k){
+        if(k==Keys.Enter&&box.Focused&&level.SelectedIndex==1){Apply(true);return true;}
+        if(k==Keys.Delete&&ls.Focused&&ls.SelectedIndex>=0){RemoveItem(ls,EventArgs.Empty);return true;}
+        return base.ProcessCmdKey(ref m,k);
     }
 }
 public class Rail:Form {

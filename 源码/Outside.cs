@@ -18,7 +18,6 @@ public partial class Window {
     [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point pt);
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("kernel32.dll")]static extern uint GetCurrentProcessId();
-    [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
     static readonly uint headerSize=(uint)Marshal.SizeOf(typeof(Header)),packetSize=(uint)Marshal.SizeOf(typeof(MousePacket));
     bool listening;
     Timer fallback=new Timer{Interval=25};

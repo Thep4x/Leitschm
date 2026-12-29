@@ -288,7 +288,7 @@ public class Library {
     public bool Pin=false, AfterCopy=false, Hover=true, AutoEnter=false;
     public string Joiner="\r\n";
     public static Library Default() {
-        var db=new Library(); string group="",tag="";
+        var db=new Library(); string group="",tag="",level1=DefaultGroup;
         db.AddGroup(DefaultGroup);
         var byTitle=new Dictionary<string,Entry>();
         var groupTag=new Dictionary<string,string>();
@@ -301,19 +301,21 @@ public class Library {
                 if(line[0]=='['){
                     var h=line.Trim('[',']').Split('|');
                     group=h[0];tag=h.Length>1?h[1]:"优化";
+                    level1=h.Length>2&&h[2].Length>0?h[2]:DefaultGroup;
+                    db.AddGroup(level1);
                     groupTag[group]=tag;
                     continue;
                 }
                 var a=line.Split('|'); bool combo=line[0]=='@';
                 string name=combo?a[1]:a[0],kw=combo?a[0].Substring(1):group;
                 string tags=combo?(a.Length>3?a[3]:groupTag[kw]):(a.Length>2?a[2]:tag);
-                string body=a[1];
+                string body=combo?"":a[1].Replace("\\n","\r\n");
                 if(combo){
                     var parts=a[2].Split('+');var sb=new StringBuilder();
                     for(int i=0;i<parts.Length;i++){if(i>0)sb.Append("\r\n");sb.Append(byTitle[parts[i]].Body);}
                     body=sb.ToString();
                 }
-                var e=new Entry{Title=name,Group=DefaultGroup,Keywords=kw,Tags=tags,Combo=combo,Id="builtin:"+name,Body=body};
+                var e=new Entry{Title=name,Group=combo?DefaultGroup:level1,Keywords=kw,Tags=tags,Combo=combo,Id="builtin:"+name,Body=body};
                 db.Items.Add(e);
                 byTitle[name]=e;
             }

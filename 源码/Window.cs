@@ -173,7 +173,11 @@ public partial class Window:Classic {
         else if(e.Button==MouseButtons.Right)ItemMenu(quick,e.Location,quick[index]);
     }
     void OnListSelectedIndexChanged(object o,EventArgs e){if(!busy)SelectionChanged();}
-    void OnListMouseMove(object o,MouseEventArgs e){list.Cursor=TagColumn(e.X)>0&&list.IndexFromPoint(e.Location)>=0?Cursors.Hand:Cursors.Default;}
+    void OnListMouseMove(object o,MouseEventArgs e){
+        bool hand=list.IndexFromPoint(e.Location)>=0&&(e.X<U(26)||e.X>=list.ClientSize.Width-U(26)||TagColumn(e.X)>0);
+        var cur=hand?Cursors.Hand:Cursors.Default;
+        if(list.Cursor!=cur)list.Cursor=cur;
+    }
     void OnBackgroundListClick(MouseEventArgs e){
         if(OpenTagCell(e.Location))return;
         ListMouse(list,e);
@@ -265,11 +269,14 @@ public partial class Window:Classic {
             return;
         }
         var p=(Entry)list.Items[index];
+        if(e.Button==MouseButtons.Left&&e.X<U(26)){
+            busy=true;try{list.SelectedIndex=index;}finally{busy=false;}
+            Toggle(p);
+            return;
+        }
         list.SelectedIndex=index;
         if(e.Button==MouseButtons.Right){ItemMenu(list,e.Location,p);return;}
-        if(e.Button!=MouseButtons.Left)return;
-        if(e.X<U(26))Toggle(p);
-        else if(e.X>=list.ClientSize.Width-U(26))Favorite(p);
+        if(e.Button==MouseButtons.Left&&e.X>=list.ClientSize.Width-U(26))Favorite(p);
     }
     void ListDoubleClick(object o,MouseEventArgs e){
         if(e.Button==MouseButtons.Left&&e.X>=U(26)&&e.X<list.ClientSize.Width-U(26)&&TagColumn(e.X)==0&&list.IndexFromPoint(e.Location)>=0)
@@ -334,16 +341,21 @@ public partial class Window:Classic {
     }
     void ClearSelection(){
         picked.Clear();
-        if(view!=0)list.ClearSelected();
+        if(view!=0){busy=true;try{list.ClearSelected();}finally{busy=false;}}
         SelectionChanged(true);
         if(view==0)quick.Invalidate();else list.Invalidate();
     }
     void Toggle(Entry p){
         if(p==null)return;
-        if(!picked.Remove(p))picked.Add(p);
-        else if(view!=0&&picked.Count==0)list.ClearSelected();
+        bool added=!picked.Remove(p);
+        if(added)picked.Add(p);
+        else if(view!=0&&picked.Count==0){busy=true;try{list.ClearSelected();}finally{busy=false;}}
         SelectionChanged(true);
-        if(view==0)quick.InvalidateItem(p);else list.Invalidate();
+        if(view==0)quick.InvalidateItem(p);
+        else if(added&&picked.Count>1){
+            int index=list.Items.IndexOf(p);
+            if(index>=0)list.Invalidate(list.GetItemRectangle(index));
+        }else list.Invalidate();
     }
     void Favorite(Entry p){
         if(p==null)return;
@@ -388,9 +400,15 @@ public partial class Window:Classic {
     }
     bool RunManageDialog(){using(var d=new GroupsDialog(db)){OpenDialog(d);return d.Changed;}}
     void Manage(){CommitManage(RunManageDialog);}
+#if CHECK
+    internal Action<string> TestCopyHook;
+#endif
     void CopyText(Entry one=null){
         string s=one==null?preview.Text:BodyOf(one);
         if(String.IsNullOrWhiteSpace(s))return;
+#if CHECK
+        if(TestCopyHook!=null){TestCopyHook(s);RecordUse(one);Say("已复制");return;}
+#endif
         try {Clipboard.SetDataObject(s,true,5,40);}
         catch(Exception){Say("剪贴板忙");return;}
         RecordUse(one);
@@ -406,7 +424,9 @@ public partial class Window:Classic {
     protected override bool ProcessCmdKey(ref Message m,Keys key){
         if((tags.DroppedDown||groups.DroppedDown)&&(key==Keys.Escape||key==Keys.Enter))return base.ProcessCmdKey(ref m,key);
         switch(key){
-            case Keys.Escape:Collapse();return true;
+            case Keys.Escape:
+                if((search.Focused||ActiveControl==search)&&search.TextLength>0){search.Clear();return true;}
+                Collapse();return true;
             case Keys.Control|Keys.F:search.Focus();search.SelectAll();return true;
             case Keys.Control|Keys.N:Edit(null,false);return true;
             case Keys.Control|Keys.D:Favorite(StarTarget);return true;
@@ -416,7 +436,8 @@ public partial class Window:Classic {
             case Keys.Control|Keys.S:if(save.Enabled)Edit(null,true);else SaveBody();return true;
             case Keys.Control|Keys.Enter:
             case Keys.Enter:
-                if(key==Keys.Enter&&!list.Focused&&!search.Focused)break;
+                if(key==Keys.Enter&&!list.Focused&&!search.Focused&&ActiveControl!=search)break;
+                if(key==Keys.Enter&&view==0&&picked.Count==0&&shown==null&&quick.Count>0){CopyText(quick[0]);return true;}
                 if(key==Keys.Enter&&view!=0&&picked.Count==0&&Current==null&&list.Items.Count>0)list.SelectedIndex=0;
                 CopyText();return true;
             case Keys.Space:if(list.Focused){Toggle(Current);return true;}break;

@@ -178,6 +178,22 @@ public partial class Window {
                 picker.Close();
                 Check(p.Group=="新分组","cancel picker");
             }
+            // Regression: clicking the same tag cell after AppClicked closes TagPicker toggles it closed instead of reopening.
+            {
+                f.ShowTagPicker(0,1);
+                f.rowPicker.Close(ToolStripDropDownCloseReason.AppClicked);
+                Check(f.rowPicker==null,"picker closed on AppClicked");
+                int sameCell=((list.ItemHeight/2)<<16)|(a+U(4));
+                TestMessage(list.Handle,0x201,1,sameCell);
+                Check(f.rowPicker==null,"same tag cell does not reopen immediately");
+                TestMessage(list.Handle,0x201,1,sameCell);
+                Check(f.rowPicker!=null,"second click opens tag cell again");
+                f.rowPicker.Close(ToolStripDropDownCloseReason.AppClicked);
+                int otherCell=((list.ItemHeight/2)<<16)|(b+U(4));
+                TestMessage(list.Handle,0x201,1,otherCell);
+                Check(f.rowPicker!=null&&f.rowPickerColumn==2,"other tag cell opens immediately");
+                f.rowPicker.Close();
+            }
             Snap(f,Path.Combine(dir,"row-edit.png"));
             f.groups.SelectedItem="新分组";
             Check(list.Items.Count==1,"filter on new group");
@@ -330,7 +346,9 @@ public partial class Window {
         string log=Path.Combine(dir,"result.txt");string path=Path.Combine(dir,"test.json");
         try{
             var d=Library.Default();int n=d.Items.Count;int sets=d.Items.Count(p=>p.Combo);
-            Check(n==10&&sets==2&&d.AllTags().Length==4,"seed count and tags");
+            Check(n==12&&sets==2&&d.AllTags().Length==4&&d.Groups.Count==2&&d.Groups.Contains("使用须知"),"seed count and tags");
+            var notices=FilterSingle(d,1,"使用须知",null,"").ToList();
+            Check(notices.Count==2&&notices[0].Body.Contains("River")&&notices[0].Body.Contains("通过GitHub与我联系")&&notices[1].Body.Contains("\r\n"),"notice group entries");
             Check(d.Items.Select(p=>p.Id).Distinct().Count()==n,"ids");
             Check(FilterSingle(d,1,"Default","Debug","集中").Any(),"Debug combos");
             var a=new Entry{Id="new",Title="测试",Group="中文分组",Body="正文\r\n第二行",Tags="日常 小工具",Mine=true};
@@ -397,7 +415,7 @@ public partial class Window {
             using(var f=new Window(Library.Default(),true)){
                 Snap(f,Path.Combine(dir,"window.png"));
                 var click=new MouseEventArgs(MouseButtons.Left,1,5,5,0);
-                Check(f.groups.Items.Count==2&&f.strip.Controls.Count==5,"defaults");
+                Check(f.groups.Items.Count==3&&f.strip.Controls.Count==5,"defaults");
                 Check(f.preview.ReadOnly&&!f.edit.Enabled&&!f.copy.Enabled&&f.list.Items.Count==0,"idle quick");
                 ((Button)f.strip.Controls[3]).PerformClick();Check(f.SelectedTag=="优化"&&f.quick.Count<n,"filter");
                 int before=f.quick.Count;
@@ -442,11 +460,42 @@ public partial class Window {
                 f.Tab(0);f.search.Focus();
                 Message km=new Message();
                 Check(!f.ProcessCmdKey(ref km,Keys.Down)&&f.list.SelectedIndex==-1,"quick arrow ignored");
+                // Regression: Esc clears non-empty search before collapsing; Enter copies first Quick match (without touching clipboard in --test).
+                f.search.Text="调试";
+                Check(f.quick.Count>0,"quick search matches");
+                f.ClearSelection();
+                f.ActiveControl=f.search;
+                Check(f.ProcessCmdKey(ref km,Keys.Escape)&&f.search.Text=="","esc clears search first");
+                string copiedText=null;
+                f.TestCopyHook=s=>copiedText=s;
+                try{
+                    f.search.Text="全量检查";f.ActiveControl=f.search;
+                    Check(f.ProcessCmdKey(ref km,Keys.Enter)&&f.status.Text=="已复制"&&copiedText==f.quick[0].Body,"quick search enter copies first match");
+                }finally{f.TestCopyHook=null;}
+                f.search.Clear();
+                // Regression: Ctrl+A selects all in multiline preview TextBox.
+                f.quick.SelectItem(0,click);
+                f.ActiveControl=f.preview;f.preview.Select(0,0);
+                Check(f.ProcessCmdKey(ref km,Keys.Control|Keys.A)&&f.preview.SelectionLength==f.preview.TextLength&&f.preview.TextLength>0,"multiline preview Ctrl+A");
+                // Regression: queued mouse-down on optionsButton after menu close is drained cleanly without triggering click.
+                int optClicks=0;
+                EventHandler onOpt=(os,oe)=>optClicks++;
+                f.optionsButton.Click+=onOpt;
+                try{
+                    PostMessage(f.optionsButton.Handle,0x201,(IntPtr)1,(IntPtr)((10<<16)|10));
+                    PostMessage(f.optionsButton.Handle,0x202,IntPtr.Zero,(IntPtr)((10<<16)|10));
+                    f.SuppressToggleReopen(f.optionsButton);
+                    Application.DoEvents();
+                    Check(optClicks==0,"drain optionsButton reopen click");
+                }finally{f.optionsButton.Click-=onOpt;}
                 using(var ed=new Editor(a,d.Groups,f.AllTags))Snap(ed,Path.Combine(dir,"edit.png"));
                 using(var g=new GroupsDialog(db))Snap(g,Path.Combine(dir,"groups.png"));
                 using(var ed=new Editor(new Entry{Group="新组",Title="新条目",Tags="示例，中文 中文",Body="测试正文"},d.Groups,f.AllTags)){
                     Snap(ed,Path.Combine(dir,"new.png"));
-                    ed.Controls.OfType<Button>().Single(b=>b.Text=="保存").PerformClick();
+                    var bodyBox=ed.Controls.OfType<TextBox>().Single(t=>t.Multiline);
+                    ed.ActiveControl=bodyBox;bodyBox.Select(0,0);
+                    Check(ed.TestCmdKey(Keys.Control|Keys.A)&&bodyBox.SelectionLength==bodyBox.TextLength,"editor multiline Ctrl+A");
+                    Check(ed.TestCmdKey(Keys.Control|Keys.S)&&ed.DialogResult==DialogResult.OK,"editor Ctrl+S saves");
                     Check(ed.Value.Mine&&ed.Value.Tags=="示例 中文"&&ed.Value.Group=="新组","new item");
                 }
             }
