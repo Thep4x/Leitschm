@@ -436,19 +436,27 @@ public partial class Window {
         if(raw!=null&&raw.Length>0&&raw.Length<=maxBytes)return (byte[])raw.Clone();
         return null;
     }
+    static readonly byte[] ZeroDword={0,0,0,0};
     static readonly string[] SafeMetaFormats={
         "DataObjectAttributes","DataObjectAttributesRequiringElevation",
         "Clipboard Viewer Ignore","Chromium internal source URL",
         "ExcludeClipboardContentFromMonitorProcessing",
-        "CanIncludeInClipboardHistory","CanUploadToCloudClipboard"
+        "CanIncludeInClipboardHistory","CanUploadToCloudClipboard",
+        "EnterpriseDataProtectionId","Chromium Web Custom MIME Data Format",
+        "vscode-editor-data","VisualStudioEditorOperationsLineCutCopyClipboardTag",
+        "MSDEVLineSelect",PreferredDropEffectFormat
     };
     static readonly string[] SafeTextFormats={
         DataFormats.UnicodeText,DataFormats.Text,DataFormats.OemText,
-        "System.String","Locale",DataFormats.Html,DataFormats.Rtf,"text/html"
+        "System.String","Locale",DataFormats.Html,DataFormats.Rtf,"text/html",
+        "text/plain","text/plain;charset=utf-8","Rich Text Format Without Objects",
+        "UniformResourceLocator","UniformResourceLocatorW",
+        "text/x-moz-url","text/x-moz-url-data","text/x-moz-url-desc","text/x-moz-url-priv"
     };
     static readonly string[] SafeImageFormats={
         DataFormats.Bitmap,"System.Drawing.Bitmap",DataFormats.Dib,
-        "Format17",PngClipboardFormat,"image/png","JFIF",DataFormats.Html
+        "Format17",PngClipboardFormat,"image/png","JFIF","image/jpeg","image/bmp",
+        DataFormats.Html,"UniformResourceLocator","UniformResourceLocatorW"
     };
     static bool SafeFormat(string f,string[] allowed){
         return Array.IndexOf(allowed,f)>=0||Array.IndexOf(SafeMetaFormats,f)>=0;
@@ -471,7 +479,7 @@ public partial class Window {
         }
         // Keep temporary paste/restore writes out of Windows Clipboard History and Cloud Clipboard.
         for(int i=0;i<TransientClipboardFormats.Length;i++)
-            data.SetData(TransientClipboardFormats[i],new MemoryStream(new byte[]{0,0,0,0}));
+            data.SetData(TransientClipboardFormats[i],new MemoryStream(ZeroDword,false));
         return data;
     }
     static ClipboardSnapshot CaptureClipboard(IDataObject data=null){

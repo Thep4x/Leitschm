@@ -14,6 +14,7 @@ class QuickPanel:Panel {
     int[] widths=new int[0];
     readonly List<Rectangle> cells=new List<Rectangle>();
     int hot=-1;
+    bool needsLayout=true;
     ToolTip hint=new ToolTip{InitialDelay=450,ReshowDelay=100};
     static int U(int n){return Classic.U(n);}
     const TextFormatFlags flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
@@ -21,8 +22,15 @@ class QuickPanel:Panel {
         DoubleBuffered=true;ResizeRedraw=true;AutoScroll=true;BorderStyle=BorderStyle.Fixed3D;
         BackColor=Color.White;SetStyle(ControlStyles.Selectable,true);
     }
-    public void ResetWidths(){titleWidths.Clear();}
+    public void ResetWidths(){titleWidths.Clear();needsLayout=true;}
+    bool SameItems(Entry[] items){
+        if(entries.Length!=items.Length)return false;
+        for(int i=0;i<items.Length;i++)if(entries[i]!=items[i])return false;
+        return true;
+    }
     public void FillItems(Entry[] items){
+        if(!needsLayout&&SameItems(items))return;
+        needsLayout=false;
         entries=items;
         if(widths.Length<items.Length)widths=new int[items.Length];
         Graphics g=null;

@@ -383,6 +383,11 @@ public partial class Window {
             Check(copied==f.Current.Body,"explicit list selection wins");
             f.search.Text=db.Items[0].Title;f.search.Text=db.Items[1].Title;
             Check(f.list.Items.Count==1&&f.list.Items[0]==db.Items[1],"same count different rows");
+            f.Tab(0);f.search.Text="调";int qBefore=f.quick.Count;
+            f.search.Text="调试";Check(f.quick.Count==qBefore&&qBefore>1,"quick same-items reuse");
+            f.search.Text=db.Items[1].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[1],"quick updates on count change");
+            f.search.Text=db.Items[2].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[2],"quick updates on same count different item");
+            f.search.Clear();
 
             int writes=0;
             f.TestPersistHook=delegate{writes++;return true;};
@@ -402,6 +407,20 @@ public partial class Window {
             var plain=new DataObject();
             plain.SetData(DataFormats.UnicodeText,false,"例子");
             using(var snap=CaptureClipboard(plain))Check(snap!=null&&snap.Text=="例子","plain clipboard can be backed up");
+            var ide=new DataObject();
+            ide.SetData(DataFormats.UnicodeText,false,"int x=1;");
+            ide.SetData("vscode-editor-data",false,new MemoryStream(new byte[]{123,125}));
+            ide.SetData("text/plain",false,"int x=1;");
+            using(var snap=CaptureClipboard(ide))Check(snap!=null&&snap.Text=="int x=1;","VS Code clipboard can be backed up");
+            var web=new DataObject();
+            web.SetData(DataFormats.UnicodeText,false,"链接文本");
+            web.SetData("Chromium Web Custom MIME Data Format",false,new MemoryStream(new byte[]{1}));
+            web.SetData("EnterpriseDataProtectionId",false,"corp");
+            using(var snap=CaptureClipboard(web))Check(snap!=null&&snap.Text=="链接文本","browser clipboard can be backed up");
+            var ole=new DataObject();
+            ole.SetData(DataFormats.UnicodeText,false,"A1");
+            ole.SetData("XML Spreadsheet",false,"<Workbook/>");
+            Check(CaptureClipboard(ole)==null,"Excel OLE clipboard stays protected");
         }
     }
     static int Test(string dir){

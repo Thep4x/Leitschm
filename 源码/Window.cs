@@ -503,7 +503,7 @@ public partial class Window:Classic {
                 if(list.Focused||quick.Focused){Delete(picked.Count==1?picked[0]:Current);return true;}
                 break;
             case Keys.Up:case Keys.Down:
-                if(search.Focused&&list.Visible&&list.Items.Count>0){
+                if((search.Focused||ActiveControl==search)&&list.Visible&&list.Items.Count>0){
                     list.SelectedIndex=Clamp(list.SelectedIndex+(key==Keys.Up?-1:1),0,list.Items.Count-1);return true;
                 }break;
         }
