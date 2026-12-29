@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace Leitschm {
+public partial class Window {
+    // The row under the cursor can differ from the single entry in the preview.
+    Entry shown;
+    string original="";
+    bool changed,loadingBody;
+    // Only parked single-entry drafts live here. Settings and recent saves never write them.
+    readonly Dictionary<Entry,string> drafts=new Dictionary<Entry,string>();
+
+    string BodyOf(Entry p){
+        if(p==shown&&changed)return preview.Text;
+        string draft;
+        return drafts.TryGetValue(p,out draft)?draft:p.Body;
+    }
+    void RefreshBody(){
+        Entry previous=shown;
+        if(shown!=null&&changed)drafts[shown]=preview.Text;
+        int n=picked.Count;
+        shown=n==0?Current:n==1?picked[0]:null;
+        original=shown!=null?shown.Body:n>1?String.Join(db.Joiner,picked.Select(BodyOf)):"";
+        string text;
+        if(shown!=null&&drafts.TryGetValue(shown,out text))drafts.Remove(shown);
+        else text=original;
+        if(n>0)desc.Text="已选 "+n+" 条　"+String.Join(" → ",picked.Select(x=>x.Title));
+        else if(shown!=null)desc.Text=(shown.Combo?Library.ComboTag+"　":"")+shown.Group+"　"+String.Join("  ",shown.Labels.Select(x=>"#"+x));
+        else desc.Text="";
+        LayoutBody();
+        clear.Enabled=n>0||shown!=null;
+        preview.ReadOnly=shown==null&&n==0;
+        preview.TabStop=!preview.ReadOnly;
+        loadingBody=true;
+        try{
+            if(preview.Text!=text)preview.Text=text;
+            else if(previous!=shown)preview.ClearUndo();
+        }finally{loadingBody=false;}
+        changed=text!=original;
+        UpdateActions();
+    }
+    void BodyChanged(){
+        if(loadingBody)return;
+        // Most keystrokes change the length. Avoid reading the entire text for those.
+        bool modified=preview.TextLength!=original.Length||preview.Text!=original;
+        if(modified!=changed){
+            changed=modified;
+            UpdateActions();
+        }else UpdateEnabled();
+    }
+    void UpdateEnabled(){
+        bool any=preview.TextLength>0;
+        edit.Enabled=shown!=null&&(!changed||any);
+        save.Enabled=picked.Count>=2&&any;
+        copy.Enabled=any;
+        // Disabling a focused button can move focus while another app is
+        // being restored. SendText guards against re-entry instead.
+        send.Enabled=any;
+    }
+    void UpdateActions(){
+        bool saving=shown!=null&&changed;
+        edit.Image=saving?ActionIcons.Save:ActionIcons.Edit;
+        edit.AccessibleName=saving?"保存":"编辑";
+        tips.SetToolTip(edit,saving?"保存正文  Ctrl+S":"编辑标题、标签和正文  F2");
+        restore.Visible=changed;
+        desc.Width=(changed?restore.Left-U(4):preview.Right)-desc.Left;
+        UpdateEnabled();
+        NormalStatus();
+    }
+    void RestoreBody(){
+        preview.Text=original;
+        preview.Focus();
+    }
+    void ReviewDraft(){
+        if(!changed&&drafts.Count>0){
+            picked.Clear();picked.Add(drafts.Keys.First());
+            SelectionChanged(true);
+            if(view==0)quick.Invalidate();else list.Invalidate();
+        }
+        preview.Focus();
+    }
+    void SaveBody(){
+        if(shown==null||!changed)return;
+        string text=preview.Text;
+        if(String.IsNullOrWhiteSpace(text)){Say("正文不能为空");preview.Focus();return;}
+        var p=shown;bool mine=p.Mine;
+        p.Body=text;p.Mine=true;
+        if(!Persist()){p.Body=original;p.Mine=mine;return;}
+        original=text;changed=false;
+        UpdateActions();
+        if(search.TextLength>0||view==4&&!mine)RefreshList(Current);
+        Say("已保存");
+    }
+    void ForgetDraft(Entry p){
+        drafts.Remove(p);
+        if(p==shown)changed=false;
+    }
+    void Edit(Entry p,bool combo){
+        if(combo&&picked.Count<2)return;
+        var input=p==null?new Entry{Title="",Group=Group??db.Groups.FirstOrDefault()??Library.DefaultGroup,
+            Tags=String.Join(" ",secondFilters.Where(x=>x!=Library.ComboTag)),Body=combo?preview.Text:"",Combo=combo}:p.Clone();
+        if(p!=null)input.Body=BodyOf(p);
+        using(var d=new Editor(input,db.Groups,AllTags)){
+            if(OpenDialog(d)!=DialogResult.OK)return;
+            var v=d.Value;int i=db.Items.IndexOf(p);
+            if(i>=0){ForgetDraft(p);db.Items[i]=v;}else db.Items.Insert(0,v);
+            db.AddGroup(v.Group);
+            int j=picked.IndexOf(p);if(j>=0)picked[j]=v;
+            if(combo)picked.Clear();
+            if(i<0||!Results().Contains(v)){ResetFilters(false);Reload(false,v);}
+            else Reload(true,v);
+            if(j>=0)SelectionChanged(true);
+            Persist();
+        }
+    }
+    bool PruneDeletedEntries(){
+        var alive=new HashSet<Entry>(db.Items);
+        bool affected=false;
+        if(shown!=null&&!alive.Contains(shown)){shown=null;changed=false;affected=true;}
+        foreach(var k in drafts.Keys.Where(x=>!alive.Contains(x)).ToList())drafts.Remove(k);
+        if(picked.RemoveAll(x=>!alive.Contains(x))>0)affected=true;
+        return affected;
+    }
+    void Delete(Entry p){
+        if(p!=null)DeleteEntries(new List<Entry>{p});
+    }
+    void DeletePicked(){
+        if(picked.Count>0)DeleteEntries(new List<Entry>(picked));
+    }
+    void DeleteEntries(List<Entry> targets){
+        if(targets.Count==0)return;
+        string msg=targets.Count==1?"删除「"+targets[0].Title+"」？":"删除已选的 "+targets.Count+" 条提示词？";
+        if(!Ask(msg))return;
+        if(RemoveEntries(targets)&&targets.Count>1)Say("已删除 "+targets.Count+" 条");
+    }
+    bool RemoveEntries(IEnumerable<Entry> targets){
+        var set=new HashSet<Entry>(targets);
+        if(set.Count==0)return false;
+        foreach(var p in set){ForgetDraft(p);db.Recent.Remove(p.Id);}
+        db.Items.RemoveAll(set.Contains);
+        bool removed=picked.RemoveAll(set.Contains)>0;
+        Reload(true,null);
+        if(removed)SelectionChanged(true);
+        return Persist();
+    }
+}
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <polygon fill="#000000" points="0,0 7,0 10,3 10,12 0,12"/>
+  <polygon fill="#ffffff" points="1,1 6,1 6,4 9,4 9,11 1,11"/>
+  <polygon fill="#c0c0c0" points="7,1 9,3 7,3"/>
+  <polygon fill="#000080" points="2,3 5,3 5,4 2,4"/>
+  <polygon fill="#000080" points="2,5 8,5 8,6 2,6"/>
+  <polygon fill="#000080" points="2,7 5,7 5,8 2,8"/>
+  <polygon fill="#000080" points="6,4 13,4 16,7 16,16 6,16"/>
+  <polygon fill="#ffffff" points="7,5 12,5 12,8 15,8 15,15 7,15"/>
+  <polygon fill="#00ffff" points="13,5 15,7 13,7"/>
+  <polygon fill="#000080" points="8,7 11,7 11,8 8,8"/>
+  <polygon fill="#000080" points="8,9 14,9 14,10 8,10"/>
+  <polygon fill="#000080" points="8,11 14,11 14,12 8,12"/>
+  <polygon fill="#000080" points="8,13 12,13 12,14 8,14"/>
+</svg>

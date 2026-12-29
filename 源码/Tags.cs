@@ -1,0 +1,173 @@
+using System;
+using System.Linq;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Collections.Generic;
+
+namespace Leitschm {
+static class Glyph {
+    // 16x16 integer-grid polygons stored as flat x,y byte pairs: Star(36), Cursor(7).
+    static readonly byte[] Shapes={
+        7,1,9,1,9,3,10,3,10,5,15,5,15,7,14,7,14,8,13,8,13,9,12,9,12,11,13,11,13,15,11,15,11,14,9,14,9,13,7,13,7,14,5,14,5,15,3,15,3,11,4,11,4,9,3,9,3,8,2,8,2,7,1,7,1,5,6,5,6,3,7,3,
+        2,1,2,14,5,11,7,15,10,14,8,10,13,10
+    };
+    static int scaledSize;
+    static Point[] scaledStar,scaledCursor;
+    static Point[] Scale(int offset,int count,int sz){
+        var dst=new Point[count];
+        for(int i=0;i<count;i++)dst[i]=new Point((Shapes[offset+i*2]*sz+8)/16,(Shapes[offset+i*2+1]*sz+8)/16);
+        return dst;
+    }
+    static void EnsureScaled(int sz){
+        if(scaledSize==sz)return;
+        scaledSize=sz;
+        scaledStar=Scale(0,36,sz);scaledCursor=Scale(72,7,sz);
+    }
+    public static void Draw(Graphics g,Rectangle r,bool favorite,bool on,bool inverse){
+        int sz=Classic.U(15),x=r.X+(r.Width-sz)/2,y=r.Y+(r.Height-sz)/2;
+        EnsureScaled(sz);
+        var pts=favorite?scaledStar:scaledCursor;
+        g.TranslateTransform(x,y);
+        try{
+            g.FillPolygon(favorite?(on?Brushes.Gold:inverse?Brushes.Navy:Brushes.White):(on?Brushes.Navy:Brushes.White),pts);
+            g.DrawPolygon(inverse&&!on?Pens.White:favorite&&!on?Pens.Gray:Pens.Black,pts);
+            if(!favorite){
+                var pen=on?Pens.Navy:Pens.Gray;
+                g.DrawLine(pen,sz*7/16,sz/8,sz*13/16,sz/8);
+                g.DrawLine(pen,sz*14/16,sz/8,sz*14/16,sz/2);
+            }
+        }finally{g.TranslateTransform(-x,-y);}
+    }
+}
+class FilterButton:Button {
+    public bool Active;
+    public int NaturalWidth;
+    public FilterButton(){
+        SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e){}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.FillRectangle(Active?Brushes.Navy:Brushes.Silver,ClientRectangle);
+        Classic.Frame(g,ClientRectangle,Active);
+        TextRenderer.DrawText(g,Text,Font,Rectangle.Inflate(ClientRectangle,-Classic.U(3),-Classic.U(1)),Active?Color.White:Color.Black,
+            TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
+    }
+}
+class PinDialog:Classic {
+    public List<string> Result;
+    public PinDialog(string[] choices,List<string> selected):base("快捷常驻标签",304,356){
+        var keys=selected.Intersect(choices).Union(choices).ToArray();
+        var ls=Put(new CheckedListBox{CheckOnClick=true,IntegralHeight=false},12,39,280,260);
+        foreach(string k in keys)ls.Items.Add((k[0]=='1'?"一级    ":"二级    ")+k.Substring(1),selected.Contains(k));
+        var count=Lab(ls.CheckedItems.Count+" / 10",14,312,80,28);
+        ls.ItemCheck+=(o,e)=>{
+            if(e.NewValue==CheckState.Checked&&ls.CheckedItems.Count>=10)e.NewValue=CheckState.Unchecked;
+            count.Text=(ls.CheckedItems.Count+(e.NewValue==e.CurrentValue?0:e.NewValue==CheckState.Checked?1:-1))+" / 10";
+        };
+        Btn("确定",122,312,82,28,()=>{Result=ls.CheckedIndices.Cast<int>().Select(i=>keys[i]).Take(10).ToList();DialogResult=DialogResult.OK;});
+        Btn("取消",210,312,82,28,()=>Close());
+    }
+}
+public partial class Window {
+    Panel strip;
+    Button choose,starButton;
+    string[] Choices(){return db.Groups.Select(g=>"1"+g).Concat(new[]{"2"+Library.ComboTag}).Concat(AllTags.Select(t=>"2"+t)).Distinct().ToArray();}
+    void EditPins(){
+        using(var d=new PinDialog(Choices(),db.Pins)){
+            if(OpenDialog(d)!=DialogResult.OK)return;
+            db.Pins=d.Result;RebuildStrip();Persist();
+        }
+    }
+    void RebuildStrip(){
+        strip.SuspendLayout();
+        try{
+            while(strip.Controls.Count>0){
+                var c=strip.Controls[0];
+                tips.SetToolTip(c,null);
+                c.Dispose();
+            }
+            var valid=new HashSet<string>(Choices());
+            foreach(string k in db.Pins){
+                if(!valid.Contains(k))continue;
+                string name=k.Substring(1);bool first=k[0]=='1';
+                var b=new FilterButton{Text=name,Tag=k,UseMnemonic=false,AutoEllipsis=true,TabStop=false};
+                new BackgroundClick(b);
+                b.NaturalWidth=TextRenderer.MeasureText(name,Font).Width+U(12);
+                tips.SetToolTip(b,(first?"一级 · ":"二级 · ")+name);
+                b.Click+=(s,e)=>{
+                    var box=first?groups:tags;
+                    var set=first?firstFilters:secondFilters;
+                    if(!set.Remove(name))set.Add(name);
+                    busy=true;SyncBox(box,set,!first);busy=false;RefreshList(null);
+                };
+                strip.Controls.Add(b);
+            }
+        }finally{strip.ResumeLayout(false);}
+        StyleStrip();LayoutStrip();
+    }
+    void StyleStrip(){
+        foreach(FilterButton b in strip.Controls){
+            string key=(string)b.Tag;
+            bool active=(key[0]=='1'?firstFilters:secondFilters).Contains(key.Substring(1));
+            if(b.Active!=active){b.Active=active;b.Invalidate();}
+        }
+    }
+    readonly HashSet<string> firstFilters=new HashSet<string>();
+    readonly HashSet<string> secondFilters=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    static int FindBoxIndex(ComboBox box,string value,bool ignoreCase){
+        var cmp=ignoreCase?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+        for(int i=1;i<box.Items.Count;i++){
+            if(String.Equals((string)box.Items[i],value,cmp))return i;
+        }
+        return -1;
+    }
+    void SyncBox(ComboBox box,HashSet<string> set,bool ignoreCase){
+        set.RemoveWhere(t=>FindBoxIndex(box,t,ignoreCase)<1);
+        box.SelectedIndex=set.Count==0?0:FindBoxIndex(box,set.First(),ignoreCase);
+        box.Invalidate();
+    }
+    void InitFilter(ComboBox box,HashSet<string> set){
+        box.DrawMode=DrawMode.OwnerDrawFixed;box.ItemHeight=U(16);
+        box.DrawItem+=(sender,e)=>{
+            bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
+            string title=e.Index<0||e.Index>=box.Items.Count?"所有":box.Items[e.Index].ToString();
+            bool on=field?set.Count>0:(e.State&DrawItemState.Selected)!=0;
+            if(field&&set.Count>1)title="已选 "+set.Count+" 项";
+            else if(!field&&set.Count>1&&e.Index>0&&set.Contains(title))title="✓ "+title;
+            e.Graphics.FillRectangle(on?Brushes.Navy:Brushes.White,e.Bounds);
+            TextRenderer.DrawText(e.Graphics,title,Font,e.Bounds,on?Color.White:Color.Black,
+                TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+        };
+        Action change=()=>{
+            if(busy)return;
+            string pickedItem=box.SelectedIndex>0?(string)box.SelectedItem:null;
+            if(pickedItem==null&&set.Count==0)return;
+            if(pickedItem!=null&&set.Count==1&&set.Contains(pickedItem))return;
+            set.Clear();
+            if(pickedItem!=null)set.Add(pickedItem);
+            box.Invalidate();RefreshList(null);
+        };
+        box.SelectedIndexChanged+=(o,e)=>change();
+        box.SelectionChangeCommitted+=(o,e)=>{if(set.Count>1)change();};
+    }
+    IEnumerable<Entry> Results(){
+        return db.Filter(view,firstFilters,secondFilters,search.Text);
+    }
+    void LayoutStrip(){
+        if(view!=0||strip==null||choose==null||quick==null||list.Width<U(100))return;
+        int w=list.Width-U(29),x=0,row=0,h=U(24),cap=(w-U(8))/5;
+        strip.SuspendLayout();
+        try{
+            foreach(FilterButton b in strip.Controls){
+                int width=Math.Min(cap,b.NaturalWidth);
+                if(x+width>w&&x>0){row++;x=0;}
+                b.SetBounds(x,h*row,width,h-U(1));x+=width+U(2);
+            }
+        }finally{strip.ResumeLayout(false);}
+        strip.SetBounds(list.Left,list.Top,w,h*(row+1));
+        choose.SetBounds(list.Right-U(27),list.Top,U(27),h-U(1));
+        quick.SetBounds(list.Left,strip.Bottom+U(2),list.Width,Math.Max(U(30),list.Bottom+U(25)-strip.Bottom-U(2)));
+    }
+}
+}

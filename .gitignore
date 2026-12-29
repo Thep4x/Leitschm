@@ -1,0 +1,26 @@
+# 运行时本地词库与备份（含个人提示词、窗口位置与使用记录）
+Leitschm.json
+Leitschm.json.bak
+Leitschm-*.json
+*.bak
+*.tmp
+
+# 构建产物与测试目录
+Leitschm.exe
+*.exe
+*.pdb
+*.old
+*.prev
+check/
+源码/*.ico
+源码/phrases.bin
+源码/icons.bin
+
+# 编辑器与系统临时文件
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+.DS_Store
