@@ -13,6 +13,7 @@ Leitschm.exe
 *.prev
 check/
 源码/*.ico
+源码/*.res
 源码/phrases.bin
 源码/icons.bin
 

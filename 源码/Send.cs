@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace Leitschm {
@@ -140,12 +138,19 @@ public partial class Window {
         }
     }
 
-    sealed class InputTarget {
+    struct InputTarget {
         public readonly IntPtr Window;
         public readonly uint Pid;
         public InputTarget(IntPtr window,uint pid){
             Window=window;Pid=pid;
         }
+#if CHECK
+        public bool Equals(InputTarget o){return Window==o.Window&&Pid==o.Pid;}
+        public override bool Equals(object o){return o is InputTarget&&Equals((InputTarget)o);}
+        public override int GetHashCode(){unchecked{return Window.GetHashCode()*31+(int)Pid;}}
+        public static bool operator==(InputTarget a,InputTarget b){return a.Equals(b);}
+        public static bool operator!=(InputTarget a,InputTarget b){return !a.Equals(b);}
+#endif
         public bool Valid(){
             uint pid;
             return Window!=IntPtr.Zero&&IsWindow(Window)&&IsWindowVisible(Window)&&!IsIconic(Window)&&
@@ -200,15 +205,45 @@ public partial class Window {
         "CanIncludeInClipboardHistory",
         "CanUploadToCloudClipboard"
     };
+    static readonly string[] IgnoredClasses={
+        "Shell_TrayWnd","Shell_SecondaryTrayWnd","NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland","Progman","WorkerW",
+        "XamlExplorerHostIslandWindow","MultitaskingViewFrame",
+        "TaskSwitcherWnd","TaskSwitcherOverlayWnd","tooltips_class32","#32768"
+    };
+    static readonly string[] TerminalApps={
+        "cmd","powershell","pwsh","windowsterminal","conhost",
+        "mintty","alacritty","wezterm-gui","hyper"
+    };
+    static readonly string[] CtrlShiftVApps={"windowsterminal","alacritty","wezterm-gui","hyper"};
     static readonly uint SelfIntegrity=CurrentProcessIntegrity();
+    static readonly StringBuilder classBuf=new StringBuilder(256);
 
-    InputTarget target;
+    InputTarget? target;
     bool sending;
+    int bgSwitches;
     IntPtr foregroundHook;
     WinEventProc foregroundHookProc;
     ClipboardSnapshot pendingRestore;
     uint pendingRestoreSeq;
-    int restoreToken;
+    Timer restoreTimer=new Timer{Interval=350};
+    Timer sendTimer=new Timer();
+
+    enum SendPhase { Idle, RestorePoll, RestoreSettle, WaitModifiers, ClipboardSettle, ChordMod, ChordKeyDown, ChordKeyUp, WaitEnter }
+    SendPhase sendPhase;
+    InputTarget sendTarget;
+    IntPtr sendActivate,sendWindow;
+    uint sendPid,sendSeq;
+    string sendText;
+    bool sendAutoEnter,sendNative,sendKeepClipboard;
+    PasteKind sendPasteMode;
+    int sendStep;
+    ClipboardSnapshot sendSnapshot;
+    Keys[] chordMods;
+    Keys chordKey;
+    bool chordExt,chordForEnter,chordKeyDown;
+    int chordIndex,heldCount;
+    readonly Keys[] heldKeys=new Keys[2];
 
     void StartTargetTracking(){
         if(foregroundHook!=IntPtr.Zero)return;
@@ -225,55 +260,42 @@ public partial class Window {
         foregroundHookProc=null;
     }
     void OnForegroundChanged(IntPtr hook,uint evt,IntPtr hwnd,int idObject,int idChild,uint thread,uint time){
-        if(!closing&&!IsDisposed&&hwnd!=IntPtr.Zero)RememberTarget(hwnd);
+        if(closing||IsDisposed||hwnd==IntPtr.Zero)return;
+        RememberTarget(hwnd);
+        if(!Visible&&!sending&&pendingRestore==null&&++bgSwitches>=8){
+            bgSwitches=0;
+            SetProcessWorkingSetSize(GetCurrentProcess(),(IntPtr)(-1),(IntPtr)(-1));
+        }
     }
 
-    static string ClassNameOf(IntPtr h){
-        var name=new StringBuilder(256);
-        return h!=IntPtr.Zero&&GetClassName(h,name,name.Capacity)>0?name.ToString():"";
-    }
-    static bool IgnoredTargetClass(string cls){
-        if(String.IsNullOrEmpty(cls))return false;
-        switch(cls.ToUpperInvariant()){
-            case "SHELL_TRAYWND":
-            case "SHELL_SECONDARYTRAYWND":
-            case "NOTIFYICONOVERFLOWWINDOW":
-            case "TOPLEVELWINDOWFOROVERFLOWXAMLISLAND":
-            case "PROGMAN":
-            case "WORKERW":
-            case "XAMLEXPLORERHOSTISLANDWINDOW":
-            case "MULTITASKINGVIEWFRAME":
-            case "TASKSWITCHERWND":
-            case "TASKSWITCHEROVERLAYWND":
-            case "TOOLTIPS_CLASS32":
-            case "#32768":
-                return true;
-        }
+    static bool HasWord(string[] list,string value){
+        if(String.IsNullOrEmpty(value))return false;
+        for(int i=0;i<list.Length;i++)if(String.Equals(list[i],value,StringComparison.OrdinalIgnoreCase))return true;
         return false;
     }
+    static string ClassNameOf(IntPtr h){
+        if(h==IntPtr.Zero)return "";
+        classBuf.Length=0;
+        return GetClassName(h,classBuf,classBuf.Capacity)>0?classBuf.ToString():"";
+    }
+    static bool IgnoredTargetClass(string cls){return HasWord(IgnoredClasses,cls);}
     static IntPtr NormalizeTarget(IntPtr h){
         if(h==IntPtr.Zero)return IntPtr.Zero;
         IntPtr root=GetAncestor(h,GA_ROOT);
         return root!=IntPtr.Zero?root:h;
     }
-    static bool IsUsableTarget(IntPtr h,out IntPtr root,out uint pid){
-        root=NormalizeTarget(h);
-        pid=0;
-        if(root==IntPtr.Zero||!IsWindow(root)||!IsWindowVisible(root)||IsIconic(root))return false;
-        if(GetWindowThreadProcessId(root,out pid)==0||pid==0||pid==GetCurrentProcessId())return false;
-        return !IgnoredTargetClass(ClassNameOf(root));
-    }
     void OnActivation(IntPtr state,IntPtr other){
-        if(((long)state&0xffff)!=0){
-            passiveOpen=false;
-        }
+        if(((long)state&0xffff)!=0)passiveOpen=false;
         // Keep the last valid external target across menus, dialogs, and focus restores.
         if(other!=IntPtr.Zero)RememberTarget(other);
     }
     void RememberTarget(IntPtr h){
-        IntPtr root;uint pid;
-        if(!IsUsableTarget(h,out root,out pid))return;
-        if(target!=null&&target.Window==root&&target.Pid==pid)return;
+        IntPtr root=NormalizeTarget(h);
+        if(root==IntPtr.Zero||!IsWindow(root)||!IsWindowVisible(root)||IsIconic(root))return;
+        uint pid;
+        if(GetWindowThreadProcessId(root,out pid)==0||pid==0||pid==GetCurrentProcessId())return;
+        if(target.HasValue&&target.Value.Window==root&&target.Value.Pid==pid)return;
+        if(IgnoredTargetClass(ClassNameOf(root)))return;
         target=new InputTarget(root,pid);
     }
 
@@ -282,36 +304,6 @@ public partial class Window {
         return hwnd!=IntPtr.Zero&&GetForegroundWindow()==hwnd&&IsWindow(hwnd)&&IsWindowVisible(hwnd)&&
                !IsIconic(hwnd)&&GetWindowThreadProcessId(hwnd,out pid)!=0&&pid==expectedPid&&pid!=GetCurrentProcessId();
     }
-    async Task<IntPtr> RestoreForeground(InputTarget to){
-        if(to==null||!to.Valid())return IntPtr.Zero;
-        IntPtr matched=to.MatchingForeground();
-        if(matched!=IntPtr.Zero)return matched;
-        IntPtr front=GetForegroundWindow();
-        if(front!=IntPtr.Zero&&front!=Handle){
-            uint frontPid;
-            bool own=GetWindowThreadProcessId(front,out frontPid)!=0&&frontPid==GetCurrentProcessId();
-            if(!own&&!IgnoredTargetClass(ClassNameOf(front)))return IntPtr.Zero;
-        }
-        IntPtr activate=to.ActiveCandidate();
-        AllowSetForegroundWindow(to.Pid);
-        SetForegroundWindow(activate);
-        for(int i=0;i<20;i++){
-            await Task.Delay(20);
-            if(closing||!Visible)return IntPtr.Zero;
-            IntPtr active=to.MatchingForeground();
-            if(active!=IntPtr.Zero){
-                // Allow Chromium/Electron/WebView2/XAML renderers to settle internal caret focus.
-                await Task.Delay(70);
-                return !closing&&Visible&&GetForegroundWindow()==active?active:IntPtr.Zero;
-            }
-            if(i==5&&GetForegroundWindow()==Handle){
-                AllowSetForegroundWindow(to.Pid);
-                SetForegroundWindow(activate);
-            }
-        }
-        return IntPtr.Zero;
-    }
-
     static bool ModifiersDown(){
         return GetAsyncKeyState(0x10)<0||GetAsyncKeyState(0x11)<0||GetAsyncKeyState(0x12)<0||
                GetAsyncKeyState(0x5B)<0||GetAsyncKeyState(0x5C)<0;
@@ -384,11 +376,20 @@ public partial class Window {
     }
 
     static bool NativeEditor(IntPtr focus){
-        string cls=ClassNameOf(focus).ToUpperInvariant();
+        string cls=ClassNameOf(focus);
         if(cls.Length==0)return false;
         // WinForms wraps the original class, e.g. WindowsForms10.EDIT.app...
-        if(cls.StartsWith("WINDOWSFORMS",StringComparison.Ordinal)&&cls.Contains("."))cls=cls.Split('.')[1];
-        return cls=="EDIT"||cls=="RICHEDIT"||cls=="RICHEDIT20W"||cls=="RICHEDIT50W";
+        if(cls.StartsWith("WINDOWSFORMS",StringComparison.OrdinalIgnoreCase)){
+            int dot=cls.IndexOf('.');
+            if(dot>=0){
+                int next=cls.IndexOf('.',dot+1);
+                cls=next>dot?cls.Substring(dot+1,next-dot-1):cls.Substring(dot+1);
+            }
+        }
+        return String.Equals(cls,"EDIT",StringComparison.OrdinalIgnoreCase)||
+               String.Equals(cls,"RICHEDIT",StringComparison.OrdinalIgnoreCase)||
+               String.Equals(cls,"RICHEDIT20W",StringComparison.OrdinalIgnoreCase)||
+               String.Equals(cls,"RICHEDIT50W",StringComparison.OrdinalIgnoreCase);
     }
     static bool IsReadOnlyEdit(IntPtr h){
         const int GWL_STYLE=-16,ES_READONLY=0x800;
@@ -416,65 +417,11 @@ public partial class Window {
     }
 
     enum PasteKind { CtrlV, CtrlShiftV, ShiftInsert }
-    static bool Terminal(string app){
-        if(String.IsNullOrEmpty(app))return false;
-        switch(app.ToLowerInvariant()){
-            case "cmd":
-            case "powershell":
-            case "pwsh":
-            case "windowsterminal":
-            case "conhost":
-            case "mintty":
-            case "alacritty":
-            case "wezterm-gui":
-            case "hyper":
-                return true;
-        }
-        return false;
-    }
+    static bool Terminal(string app){return HasWord(TerminalApps,app);}
     static PasteKind PasteModeFor(string app){
-        if(String.IsNullOrEmpty(app))return PasteKind.CtrlV;
-        switch(app.ToLowerInvariant()){
-            case "windowsterminal":
-            case "alacritty":
-            case "wezterm-gui":
-            case "hyper":
-                return PasteKind.CtrlShiftV;
-            case "mintty":
-                return PasteKind.ShiftInsert;
-            default:
-                return PasteKind.CtrlV;
-        }
-    }
-
-    static async Task<bool> SendChord(Keys[] modifiers,Keys key,bool extendedKey,Func<bool> stillValid){
-        var held=new List<Keys>(modifiers.Length);
-        try{
-            for(int i=0;i<modifiers.Length;i++){
-                if(!stillValid())return false;
-                if(!Press(modifiers[i]))return false;
-                held.Add(modifiers[i]);
-                await Task.Delay(15);
-            }
-            if(!stillValid())return false;
-            if(!Press(key,false,extendedKey))return false;
-            await Task.Delay(15);
-            Press(key,true,extendedKey);
-            await Task.Delay(15);
-            return true;
-        }finally{
-            for(int i=held.Count-1;i>=0;i--)Press(held[i],true);
-        }
-    }
-    static Task<bool> SendPaste(PasteKind mode,Func<bool> stillValid){
-        switch(mode){
-            case PasteKind.CtrlShiftV:return SendChord(CtrlShiftModifiers,Keys.V,false,stillValid);
-            case PasteKind.ShiftInsert:return SendChord(ShiftModifier,Keys.Insert,true,stillValid);
-            default:return SendChord(CtrlModifier,Keys.V,false,stillValid);
-        }
-    }
-    static Task<bool> SendEnter(Func<bool> stillValid){
-        return SendChord(NoModifiers,Keys.Enter,false,stillValid);
+        if(HasWord(CtrlShiftVApps,app))return PasteKind.CtrlShiftV;
+        if(String.Equals(app,"mintty",StringComparison.OrdinalIgnoreCase))return PasteKind.ShiftInsert;
+        return PasteKind.CtrlV;
     }
 
     const string PreferredDropEffectFormat="Preferred DropEffect";
@@ -493,20 +440,22 @@ public partial class Window {
         if(raw!=null&&raw.Length>0&&raw.Length<=maxBytes)return (byte[])raw.Clone();
         return null;
     }
-    static bool SafeClipboardMeta(string f){
-        return f=="DataObjectAttributes"||f=="DataObjectAttributesRequiringElevation"||
-               f=="Clipboard Viewer Ignore"||f=="Chromium internal source URL"||
-               Array.IndexOf(TransientClipboardFormats,f)>=0;
-    }
-    static bool SafeTextFormat(string f){
-        return f==DataFormats.UnicodeText||f==DataFormats.Text||f==DataFormats.OemText||
-               f=="System.String"||f=="Locale"||f==DataFormats.Html||f==DataFormats.Rtf||
-               f=="text/html"||SafeClipboardMeta(f);
-    }
-    static bool SafeImageFormat(string f){
-        return f==DataFormats.Bitmap||f=="System.Drawing.Bitmap"||f==DataFormats.Dib||
-               f=="Format17"||f==PngClipboardFormat||f=="image/png"||f=="JFIF"||
-               f==DataFormats.Html||SafeClipboardMeta(f);
+    static readonly string[] SafeMetaFormats={
+        "DataObjectAttributes","DataObjectAttributesRequiringElevation",
+        "Clipboard Viewer Ignore","Chromium internal source URL",
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory","CanUploadToCloudClipboard"
+    };
+    static readonly string[] SafeTextFormats={
+        DataFormats.UnicodeText,DataFormats.Text,DataFormats.OemText,
+        "System.String","Locale",DataFormats.Html,DataFormats.Rtf,"text/html"
+    };
+    static readonly string[] SafeImageFormats={
+        DataFormats.Bitmap,"System.Drawing.Bitmap",DataFormats.Dib,
+        "Format17",PngClipboardFormat,"image/png","JFIF",DataFormats.Html
+    };
+    static bool SafeFormat(string f,string[] allowed){
+        return Array.IndexOf(allowed,f)>=0||Array.IndexOf(SafeMetaFormats,f)>=0;
     }
     static DataObject BuildTransientClipboardData(string text,ClipboardSnapshot snapshot){
         var data=new DataObject();
@@ -546,7 +495,7 @@ public partial class Window {
             if(data.GetDataPresent(DataFormats.Bitmap)||data.GetDataPresent(PngClipboardFormat,false)){
                 bool safeImg=true;
                 for(int i=0;i<formats.Length;i++){
-                    if(!SafeImageFormat(formats[i])){safeImg=false;break;}
+                    if(!SafeFormat(formats[i],SafeImageFormats)){safeImg=false;break;}
                 }
                 if(safeImg){
                     byte[] png=ReadClipboardBytes(data,PngClipboardFormat,MaxSnapshotPngBytes);
@@ -568,7 +517,7 @@ public partial class Window {
                 // Skip snapshot if clipboard holds rich OLE objects (e.g. Excel ranges) to avoid delayed-render stalls.
                 bool plain=true;
                 for(int i=0;i<formats.Length;i++){
-                    if(!SafeTextFormat(formats[i])){plain=false;break;}
+                    if(!SafeFormat(formats[i],SafeTextFormats)){plain=false;break;}
                 }
                 if(plain){
                     var text=data.GetData(DataFormats.UnicodeText) as string;
@@ -611,12 +560,12 @@ public partial class Window {
         }
     }
     void ClearPendingClipboardRestore(){
-        restoreToken++;
+        restoreTimer.Stop();
         if(pendingRestore!=null){pendingRestore.Dispose();pendingRestore=null;}
         pendingRestoreSeq=0;
     }
     void FlushPendingClipboardRestore(){
-        restoreToken++;
+        restoreTimer.Stop();
         var snapshot=pendingRestore;
         uint expectedSeq=pendingRestoreSeq;
         pendingRestore=null;pendingRestoreSeq=0;
@@ -625,18 +574,20 @@ public partial class Window {
             finally{snapshot.Dispose();}
         }
     }
-    async void ScheduleClipboardRestore(ClipboardSnapshot snapshot,uint expectedSeq){
+    void ScheduleClipboardRestore(ClipboardSnapshot snapshot,uint expectedSeq){
         if(snapshot==null||snapshot.Empty){
             if(snapshot!=null)snapshot.Dispose();
             return;
         }
         ClearPendingClipboardRestore();
-        int token=restoreToken;
         pendingRestore=snapshot;
         pendingRestoreSeq=expectedSeq;
-        await Task.Delay(350);
-        if(token!=restoreToken)return;
+        restoreTimer.Start();
+    }
+    void OnRestoreTimerTick(object s,EventArgs e){
+        restoreTimer.Stop();
         var current=pendingRestore;
+        uint expectedSeq=pendingRestoreSeq;
         pendingRestore=null;pendingRestoreSeq=0;
         if(current==null)return;
         try{
@@ -645,104 +596,234 @@ public partial class Window {
     }
 
     enum SendResult { Failed, Inserted, Stopped, Entered }
-    static async Task<SendResult> WriteThenEnter(bool autoEnter,Func<Task<bool>> write,Func<Task<bool>> enter){
-        if(!await write())return SendResult.Failed;
-        if(!autoEnter)return SendResult.Inserted;
-        await Task.Delay(200);
-        return await enter()?SendResult.Entered:SendResult.Stopped;
-    }
-
 #if CHECK
+    static SendResult DecideSendOutcome(bool writeOk,bool autoEnter,Func<bool> enter){
+        if(!writeOk)return SendResult.Failed;
+        if(!autoEnter)return SendResult.Inserted;
+        return enter()?SendResult.Entered:SendResult.Stopped;
+    }
     internal Exception TestLastSendError;
 #endif
-    async void SendText(){
+    void ScheduleSend(SendPhase phase,int delayMs){
+        sendPhase=phase;
+        sendTimer.Interval=delayMs;
+        sendTimer.Start();
+    }
+    void ReleaseHeldKeys(){
+        if(chordKeyDown){chordKeyDown=false;Press(chordKey,true,chordExt);}
+        while(heldCount>0)Press(heldKeys[--heldCount],true);
+    }
+    void AbortSend(){
+        sendTimer.Stop();
+        sendPhase=SendPhase.Idle;
+        ReleaseHeldKeys();
+        if(sendSnapshot!=null){
+            if(sendSeq!=0&&!sendKeepClipboard)RestoreClipboardIfUnchanged(sendSnapshot,sendSeq);
+            sendSnapshot.Dispose();
+            sendSnapshot=null;
+        }
+        sendSeq=0;sendKeepClipboard=false;sendText=null;
+        sending=false;
+    }
+    bool SendWindowAlive(){
+        return !closing&&Visible&&sendText==preview.Text&&
+               sendWindow!=Handle&&WindowActive(sendWindow,sendPid);
+    }
+    bool SendReady(){return SendWindowAlive()&&!ModifiersDown();}
+    bool ChordSafe(){
+        // During paste chord we intentionally hold synthetic Ctrl/Shift, so do not check ModifiersDown.
+        return chordForEnter?SendReady():(SendWindowAlive()&&sendSeq==GetClipboardSequenceNumber());
+    }
+    void SendText(){
         if(sending||closing||!Visible)return;
         string text=preview.Text;
         if(String.IsNullOrWhiteSpace(text))return;
-        var to=target;
+        if(!target.HasValue){Say("先点输入框");return;}
         sending=true;
 #if CHECK
         TestLastSendError=null;
 #endif
-        ClipboardSnapshot snapshot=null;
-        uint seq=0;
-        bool keepClipboard=false;
+        sendTarget=target.Value;
+        sendText=text;
+        sendSnapshot=null;sendSeq=0;sendKeepClipboard=false;sendNative=false;
         try{
-            IntPtr activeWindow=await RestoreForeground(to);
-            if(activeWindow==IntPtr.Zero){if(!closing)Say("先点输入框");return;}
-            uint activePid=to.Pid;
-            uint resolvedPid;
-            if(GetWindowThreadProcessId(activeWindow,out resolvedPid)!=0&&resolvedPid!=0)activePid=resolvedPid;
-            bool blocked;string appName;
-            InspectProcess(activePid,out blocked,out appName);
-            if(blocked){Say("高权限窗口请复制");return;}
-            bool autoEnter=db.AutoEnter&&!Terminal(appName);
-            for(int i=0;i<16&&ModifiersDown();i++)await Task.Delay(25);
-            Func<bool> windowAlive=()=>!closing&&Visible&&text==preview.Text&&
-                                       activeWindow!=Handle&&WindowActive(activeWindow,activePid);
-            Func<bool> ready=()=>windowAlive()&&!ModifiersDown();
-            if(closing||!Visible)return;
-            if(!ready()){Say("焦点或按键已变");return;}
-
-            IntPtr nativeFocus;
-            var editKind=InspectNativeEdit(activeWindow,out nativeFocus);
-            if(editKind==NativeEditKind.ReadOnly){Say("输入框只读");return;}
-            bool native=editKind==NativeEditKind.Writable;
-            if(!native){
-                if(pendingRestore!=null&&GetClipboardSequenceNumber()==pendingRestoreSeq){
-                    snapshot=pendingRestore;
-                    pendingRestore=null;pendingRestoreSeq=0;
-                    restoreToken++;
-                }else{
-                    ClearPendingClipboardRestore();
-                    snapshot=CaptureClipboard();
-                }
-                try{
-                    Clipboard.SetDataObject(BuildTransientClipboardData(Entry.Lines(text),null),true,5,40);
-                }catch(ExternalException){Say("剪贴板忙");return;}
-                seq=GetClipboardSequenceNumber();
-                await Task.Delay(35);
-                if(closing||!Visible)return;
-                if(!ready()||seq!=GetClipboardSequenceNumber()){
-                    Say("焦点或按键已变");return;
-                }
+            if(!sendTarget.Valid()){if(!closing)Say("先点输入框");AbortSend();return;}
+            IntPtr matched=sendTarget.MatchingForeground();
+            if(matched!=IntPtr.Zero){OnTargetReady(matched);return;}
+            IntPtr front=GetForegroundWindow();
+            if(front!=IntPtr.Zero&&front!=Handle){
+                uint frontPid;
+                bool own=GetWindowThreadProcessId(front,out frontPid)!=0&&frontPid==GetCurrentProcessId();
+                if(!own&&!IgnoredTargetClass(ClassNameOf(front))){if(!closing)Say("先点输入框");AbortSend();return;}
             }
-            // During SendChord we intentionally hold synthetic Ctrl/Shift, so do not check ModifiersDown inside pasteSafe.
-            Func<bool> pasteSafe=()=>windowAlive()&&seq==GetClipboardSequenceNumber();
-            var result=await WriteThenEnter(autoEnter,
-                ()=>native?Task.FromResult(ready()&&InsertNative(nativeFocus,text)):SendPaste(PasteModeFor(appName),pasteSafe),
-                ()=>db.AutoEnter?SendEnter(ready):Task.FromResult(false));
-            if(result==SendResult.Failed){
-                if(!closing&&Visible){
-                    bool manualPaste=!native&&seq==GetClipboardSequenceNumber();
-                    if(manualPaste)keepClipboard=true;
-                    Say(manualPaste?"请手动粘贴":"写入失败，请复制");
-                }
-                return;
-            }
-            if(!native&&snapshot!=null&&!closing&&!IsDisposed){
-                var handoff=snapshot;snapshot=null;
-                ScheduleClipboardRestore(handoff,seq);
-            }
-            if(closing||!Visible)return;
-            RecordUse(null);
-            if(result==SendResult.Stopped){Say("未按回车");return;}
-            Say(result==SendResult.Entered?"已按回车":native?"已写入":"已粘贴");
-            if(db.AfterCopy&&!db.Pin)Collapse();
+            sendActivate=sendTarget.ActiveCandidate();
+            AllowSetForegroundWindow(sendTarget.Pid);
+            SetForegroundWindow(sendActivate);
+            sendStep=0;
+            ScheduleSend(SendPhase.RestorePoll,20);
+        }catch(Exception ex){OnSendError(ex);}
+    }
+    void OnSendError(Exception ex){
 #if CHECK
-        }catch(Exception ex){
-            TestLastSendError=ex;
-#else
-        }catch(Exception){
+        TestLastSendError=ex;
 #endif
-            if(!closing&&!IsDisposed)Say("操作未完成");
-        }finally{
-            if(snapshot!=null){
-                if(seq!=0&&!keepClipboard)RestoreClipboardIfUnchanged(snapshot,seq);
-                snapshot.Dispose();
-            }
-            sending=false;
+        AbortSend();
+        if(!closing&&!IsDisposed)Say("操作未完成");
+    }
+    void OnTargetReady(IntPtr activeWindow){
+        sendWindow=activeWindow;
+        sendPid=sendTarget.Pid;
+        uint resolvedPid;
+        if(GetWindowThreadProcessId(activeWindow,out resolvedPid)!=0&&resolvedPid!=0)sendPid=resolvedPid;
+        bool blocked;string appName;
+        InspectProcess(sendPid,out blocked,out appName);
+        if(blocked){Say("高权限窗口请复制");AbortSend();return;}
+        sendAutoEnter=db.AutoEnter&&!Terminal(appName);
+        sendPasteMode=PasteModeFor(appName);
+        sendStep=0;
+        CheckModifiersAndWrite();
+    }
+    void CheckModifiersAndWrite(){
+        if(ModifiersDown()&&sendStep<16){
+            sendStep++;
+            ScheduleSend(SendPhase.WaitModifiers,25);
+            return;
         }
+        if(closing||!Visible){AbortSend();return;}
+        if(!SendReady()){Say("焦点或按键已变");AbortSend();return;}
+
+        IntPtr nativeFocus;
+        var editKind=InspectNativeEdit(sendWindow,out nativeFocus);
+        if(editKind==NativeEditKind.ReadOnly){Say("输入框只读");AbortSend();return;}
+        sendNative=editKind==NativeEditKind.Writable;
+        if(sendNative){
+            OnWriteFinished(SendReady()&&InsertNative(nativeFocus,sendText));
+            return;
+        }
+        if(pendingRestore!=null&&GetClipboardSequenceNumber()==pendingRestoreSeq){
+            restoreTimer.Stop();
+            sendSnapshot=pendingRestore;
+            pendingRestore=null;pendingRestoreSeq=0;
+        }else{
+            ClearPendingClipboardRestore();
+            sendSnapshot=CaptureClipboard();
+        }
+        try{
+            Clipboard.SetDataObject(BuildTransientClipboardData(Entry.Lines(sendText),null),true,5,40);
+        }catch(ExternalException){Say("剪贴板忙");AbortSend();return;}
+        sendSeq=GetClipboardSequenceNumber();
+        ScheduleSend(SendPhase.ClipboardSettle,35);
+    }
+    void StartChord(Keys[] modifiers,Keys key,bool extendedKey,bool forEnter){
+        chordMods=modifiers;chordKey=key;chordExt=extendedKey;chordForEnter=forEnter;
+        chordIndex=0;heldCount=0;chordKeyDown=false;
+        StepChord();
+    }
+    void StepChord(){
+        if(chordIndex<chordMods.Length){
+            if(!ChordSafe()||!Press(chordMods[chordIndex])){FinishChord(false);return;}
+            heldKeys[heldCount++]=chordMods[chordIndex++];
+            ScheduleSend(SendPhase.ChordMod,15);
+            return;
+        }
+        if(!ChordSafe()||!Press(chordKey,false,chordExt)){FinishChord(false);return;}
+        chordKeyDown=true;
+        ScheduleSend(SendPhase.ChordKeyDown,15);
+    }
+    void FinishChord(bool ok){
+        ReleaseHeldKeys();
+        if(chordForEnter)FinishSend(ok?SendResult.Entered:SendResult.Stopped);
+        else OnWriteFinished(ok);
+    }
+    void OnWriteFinished(bool ok){
+        if(!ok){FinishSend(SendResult.Failed);return;}
+        if(!sendAutoEnter){FinishSend(SendResult.Inserted);return;}
+        ScheduleSend(SendPhase.WaitEnter,200);
+    }
+    void FinishSend(SendResult result){
+        if(result==SendResult.Failed){
+            if(!closing&&Visible){
+                bool manualPaste=!sendNative&&sendSeq==GetClipboardSequenceNumber();
+                if(manualPaste)sendKeepClipboard=true;
+                Say(manualPaste?"请手动粘贴":"写入失败，请复制");
+            }
+            AbortSend();
+            return;
+        }
+        if(!sendNative&&sendSnapshot!=null&&!closing&&!IsDisposed){
+            var handoff=sendSnapshot;sendSnapshot=null;
+            ScheduleClipboardRestore(handoff,sendSeq);
+        }
+        bool wasNative=sendNative;
+        AbortSend();
+        if(closing||!Visible)return;
+        RecordUse(null);
+        if(result==SendResult.Stopped){Say("未按回车");return;}
+        Say(result==SendResult.Entered?"已按回车":wasNative?"已写入":"已粘贴");
+        if(db.AfterCopy&&!db.Pin)Collapse();
+    }
+    void OnSendTick(object s,EventArgs e){
+        sendTimer.Stop();
+        var phase=sendPhase;
+        sendPhase=SendPhase.Idle;
+        if(!sending)return;
+        try{
+            switch(phase){
+                case SendPhase.RestorePoll:{
+                    if(closing||!Visible){AbortSend();return;}
+                    IntPtr active=sendTarget.MatchingForeground();
+                    if(active!=IntPtr.Zero){
+                        sendWindow=active;
+                        // Allow Chromium/Electron/WebView2/XAML renderers to settle internal caret focus.
+                        ScheduleSend(SendPhase.RestoreSettle,70);
+                        return;
+                    }
+                    if(sendStep==5&&GetForegroundWindow()==Handle){
+                        AllowSetForegroundWindow(sendTarget.Pid);
+                        SetForegroundWindow(sendActivate);
+                    }
+                    if(++sendStep>=20){if(!closing)Say("先点输入框");AbortSend();return;}
+                    ScheduleSend(SendPhase.RestorePoll,20);
+                    return;
+                }
+                case SendPhase.RestoreSettle:{
+                    if(closing||!Visible){AbortSend();return;}
+                    if(GetForegroundWindow()!=sendWindow){
+                        Say("先点输入框");
+                        AbortSend();
+                        return;
+                    }
+                    OnTargetReady(sendWindow);
+                    return;
+                }
+                case SendPhase.WaitModifiers:
+                    CheckModifiersAndWrite();
+                    return;
+                case SendPhase.ClipboardSettle:{
+                    if(closing||!Visible){AbortSend();return;}
+                    if(!SendReady()||sendSeq!=GetClipboardSequenceNumber()){Say("焦点或按键已变");AbortSend();return;}
+                    if(sendPasteMode==PasteKind.CtrlShiftV)StartChord(CtrlShiftModifiers,Keys.V,false,false);
+                    else if(sendPasteMode==PasteKind.ShiftInsert)StartChord(ShiftModifier,Keys.Insert,true,false);
+                    else StartChord(CtrlModifier,Keys.V,false,false);
+                    return;
+                }
+                case SendPhase.ChordMod:
+                    StepChord();
+                    return;
+                case SendPhase.ChordKeyDown:
+                    if(chordKeyDown){chordKeyDown=false;Press(chordKey,true,chordExt);}
+                    ScheduleSend(SendPhase.ChordKeyUp,15);
+                    return;
+                case SendPhase.ChordKeyUp:
+                    FinishChord(true);
+                    return;
+                case SendPhase.WaitEnter:
+                    if(closing||!Visible){AbortSend();return;}
+                    if(!db.AutoEnter){FinishSend(SendResult.Stopped);return;}
+                    StartChord(NoModifiers,Keys.Enter,false,true);
+                    return;
+            }
+        }catch(Exception ex){OnSendError(ex);}
     }
 }
 }

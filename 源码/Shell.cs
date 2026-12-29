@@ -5,13 +5,12 @@ using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Linq;
 using Timer=System.Windows.Forms.Timer;
 
 namespace Leitschm {
 public partial class Window {
     [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
-    [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
+    [DllImport("user32.dll",SetLastError=true)]static extern bool UnregisterHotKey(IntPtr h,int id);
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")]static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string id);
@@ -46,25 +45,59 @@ public partial class Window {
         int x=Clamp(Left,a.Left,a.Right-Width),y=Clamp(Top,a.Top,a.Bottom-Height);
         if(x!=Left||y!=Top)Location=new Point(x,y);
     }
+    void RememberCurrentForeground(){RememberTarget(GetForegroundWindow());}
+    void OnRailClosing(object s,FormClosingEventArgs e){if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;rail.Hide();}}
     internal Rail EnsureRail(){
         if(rail!=null||closing)return rail;
         rail=new Rail{ByHover=db.Hover};
-        rail.BeforeActivate=()=>RememberTarget(GetForegroundWindow());
-        rail.Wake+=HoverPanel;
-        rail.Placed+=PlaceFromButton;
+        rail.BeforeActivate=RememberCurrentForeground;
+        rail.Wake=HoverPanel;
+        rail.Placed=PlaceFromButton;
         rail.ContextMenu=TrayMenu(false);
-        rail.FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;rail.Hide();}};
+        rail.FormClosing+=OnRailClosing;
         return rail;
     }
     internal void TrimMemory(){
         idleTrim.Stop();
         if(Visible||closing||IsDisposed)return;
         if(sending||pendingRestore!=null){idleTrim.Start();return;}
+        menuEntry=null;
+        if(rowPicker==null)rowPickerEntry=null;
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         SetProcessWorkingSetSize(GetCurrentProcess(),(IntPtr)(-1),(IntPtr)(-1));
+    }
+    void OnTrayClick(object s,MouseEventArgs e){if(e.Button==MouseButtons.Left)OpenPanel();}
+    void OnWindowResizeEnd(object s,EventArgs e){
+        var area=Screen.FromRectangle(Bounds).WorkingArea;int y=Top;
+        draggedPosition=null;
+        if(Math.Abs(y-area.Top)<U(16))y=area.Top;
+        if(Math.Abs(y+Height-area.Bottom)<U(16))y=area.Bottom-Height;
+        if(y!=Top)Top=y;
+        Fit();Remember();
+    }
+    void OnIdleTrimTick(object s,EventArgs e){TrimMemory();}
+    void OnWindowVisibleChanged(object s,EventArgs e){
+        if(closing)return;
+        Watch();
+        if(Visible){bgSwitches=0;idleTrim.Stop();}
+        else{bgSwitches=0;idleTrim.Stop();idleTrim.Start();}
+    }
+    void OnDelayTick(object s,EventArgs e){delay.Stop();if(dirty)Persist();}
+    void OnShellShown(object s,EventArgs e){SetHot();StartTargetTracking();}
+    void OnWindowClosing(object s,FormClosingEventArgs e){
+        bool userClose=e.CloseReason==CloseReason.UserClosing;
+        if(!closing&&userClose){e.Cancel=true;Hide();return;}
+        closing=true;
+        idleTrim.Stop();
+        AbortSend();
+        FlushPendingClipboardRestore();
+        if(dirty&&!Persist(!userClose)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
+        StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
+        if(tray!=null){tray.Visible=false;if(tray.ContextMenu!=null)tray.ContextMenu.Dispose();tray.Dispose();tray=null;}
+        if(rail!=null){if(rail.ContextMenu!=null)rail.ContextMenu.Dispose();rail.Dispose();rail=null;}
     }
     void StartShell(){
         var a=Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -73,36 +106,14 @@ public partial class Window {
         Fit();
         tray=new NotifyIcon{Icon=Icon,Text="Leitschm",Visible=true};
         tray.ContextMenu=TrayMenu(true);
-        tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel();};
-        ResizeEnd+=(s,e)=>{
-            var area=Screen.FromRectangle(Bounds).WorkingArea;int y=Top;
-            draggedPosition=null;
-            if(Math.Abs(y-area.Top)<U(16))y=area.Top;
-            if(Math.Abs(y+Height-area.Bottom)<U(16))y=area.Bottom-Height;
-            if(y!=Top)Top=y;
-            Fit();Remember();
-        };
+        tray.MouseClick+=OnTrayClick;
+        ResizeEnd+=OnWindowResizeEnd;
         fallback.Tick+=Poll;
-        idleTrim.Tick+=(s,e)=>TrimMemory();
-        VisibleChanged+=(s,e)=>{
-            if(closing)return;
-            Watch();
-            if(Visible)idleTrim.Stop();
-            else{idleTrim.Stop();idleTrim.Start();}
-        };
-        delay.Tick+=(s,e)=>{delay.Stop();if(dirty)Persist();};
-        Shown+=(s,e)=>{SetHot();StartTargetTracking();};
-        FormClosing+=(s,e)=>{
-            bool userClose=e.CloseReason==CloseReason.UserClosing;
-            if(!closing&&userClose){e.Cancel=true;Hide();return;}
-            closing=true;
-            idleTrim.Stop();
-            FlushPendingClipboardRestore();
-            if(dirty&&!Persist(!userClose)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
-            StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
-            if(tray!=null){tray.Visible=false;if(tray.ContextMenu!=null)tray.ContextMenu.Dispose();tray.Dispose();tray=null;}
-            if(rail!=null){if(rail.ContextMenu!=null)rail.ContextMenu.Dispose();rail.Dispose();rail=null;}
-        };
+        idleTrim.Tick+=OnIdleTrimTick;
+        VisibleChanged+=OnWindowVisibleChanged;
+        delay.Tick+=OnDelayTick;
+        Shown+=OnShellShown;
+        FormClosing+=OnWindowClosing;
     }
     void Remember(){
         int x=Left,y=Top,w=(int)Math.Round(Width/ScaleFactor),h=(int)Math.Round(Height/ScaleFactor);
@@ -142,7 +153,7 @@ public partial class Window {
     }
     void ToggleWindow(){
         if(suspended)return;
-        if(Visible&&(ContainsFocus||passiveOpen&&target!=null&&target.IsForeground())){Collapse();return;}
+        if(Visible&&(ContainsFocus||passiveOpen&&target.HasValue&&target.Value.IsForeground())){Collapse();return;}
         HoverPanel();
     }
     bool passiveOpen;
@@ -170,10 +181,11 @@ public partial class Window {
         Location=new Point(Clamp(x-RailOffset.X,a.Left,a.Right-Width),Clamp(y-RailOffset.Y,a.Top,a.Bottom-Height));
         Remember();
     }
+    void ResumeDraftEdit(){OpenPanel();ReviewDraft();}
     void Quit(){
         int pending=drafts.Count+(shown!=null&&changed?1:0);
         if(pending>0&&!Ask("还有 "+pending+" 条正文未保存，放弃改动并退出吗？")){
-            BeginInvoke((Action)(()=>{OpenPanel();ReviewDraft();}));return;
+            BeginInvoke((Action)ResumeDraftEdit);return;
         }
         closing=true;Close();
     }
@@ -198,10 +210,10 @@ public partial class Window {
         try{m.Show(c,p);}finally{DeferDispose(m);suspended=before;}
     }
     ContextMenu TrayMenu(bool canCollapse){
-        var m=new ContextMenu();m.MenuItems.Add("打开 Leitschm",(s,e)=>OpenPanel());
-        if(canCollapse)m.MenuItems.Add("收起",(s,e)=>Collapse());
+        var m=new ContextMenu();m.MenuItems.Add(CmdMenu("打开 Leitschm",Cmd.Open));
+        if(canCollapse)m.MenuItems.Add(CmdMenu("收起",Cmd.Collapse));
         m.MenuItems.Add("-");
-        m.MenuItems.Add("退出",(s,e)=>Quit());
+        m.MenuItems.Add(CmdMenu("退出",Cmd.Quit));
         return m;
     }
     void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;Persist();}
@@ -217,7 +229,7 @@ public partial class Window {
         if(db.Joiner==v)return;
         db.Joiner=v;if(picked.Count>1)RefreshBody();Persist();
     }
-    void Options(){
+    void ShowOptions(){
         var m=new ContextMenu();
         m.MenuItems.Add("复制后收起",OnToggleAfterCopy).Checked=db.AfterCopy;
         m.MenuItems.Add("写入后自动按回车",OnToggleAutoEnter).Checked=db.AutoEnter;
@@ -232,9 +244,9 @@ public partial class Window {
             join.MenuItems.Add(item);
         }
         m.MenuItems.Add("-");
-        m.MenuItems.Add("导入合并…",(s,e)=>Transfer(false));
-        m.MenuItems.Add("导出词库…",(s,e)=>Transfer(true));
-        m.MenuItems.Add("-");m.MenuItems.Add("退出",(s,e)=>Quit());
+        m.MenuItems.Add(CmdMenu("导入合并…",Cmd.Import));
+        m.MenuItems.Add(CmdMenu("导出词库…",Cmd.Export));
+        m.MenuItems.Add("-");m.MenuItems.Add(CmdMenu("退出",Cmd.Quit));
         Popup(m,optionsButton,new Point(0,optionsButton.Height));
     }
     void Transfer(bool export){
@@ -271,16 +283,23 @@ public partial class Window {
         using(var single=new Mutex(true,InstanceName(),out created)){
             if(!created){AllowSetForegroundWindow(uint.MaxValue);PostMessage((IntPtr)0xffff,WakeMessage,IntPtr.Zero,IntPtr.Zero);return 0;}
             try{
-                var db=Library.Default();
+                Library db;
                 if(File.Exists(DataFile)){
-                    // A running older copy may have saved its cached phrases after the update.
-                    var defaults=db.Items.ToDictionary(p=>p.Id);
                     db=Library.Read(DataFile);
-                    foreach(var item in db.Items){
-                        Entry original;
-                        if(!item.Mine&&defaults.TryGetValue(item.Id,out original))item.Body=original.Body;
+                    bool hasBuiltin=false;
+                    for(int i=0;i<db.Items.Count;i++)if(!db.Items[i].Mine){hasBuiltin=true;break;}
+                    if(hasBuiltin){
+                        // A running older copy may have saved its cached phrases after the update.
+                        var def=Library.Default().Items;
+                        var defaults=new Dictionary<string,Entry>(def.Count);
+                        for(int i=0;i<def.Count;i++)defaults[def[i].Id]=def[i];
+                        for(int i=0;i<db.Items.Count;i++){
+                            var item=db.Items[i];
+                            Entry original;
+                            if(!item.Mine&&defaults.TryGetValue(item.Id,out original))item.Body=original.Body;
+                        }
                     }
-                }
+                }else db=Library.Default();
                 Application.Run(new Window(db));return 0;
             }catch(Exception ex){
                 MessageBox.Show("启动失败。若词库损坏，可将 Leitschm.json.bak 的副本恢复为 Leitschm.json。\r\n"+ex.Message,"Leitschm");return 1;

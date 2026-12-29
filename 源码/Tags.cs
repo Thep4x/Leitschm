@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 using System.Collections.Generic;
@@ -60,24 +59,41 @@ class PinDialog:Classic {
     readonly CheckedListBox ls;
     readonly Label count;
     public PinDialog(string[] choices,List<string> selected):base("快捷常驻标签",304,356){
-        keys=selected.Intersect(choices).Union(choices).ToArray();
+        var choiceSet=new HashSet<string>(choices);
+        var ordered=new List<string>(choices.Length);
+        var added=new HashSet<string>();
+        for(int i=0;i<selected.Count;i++){string k=selected[i];if(choiceSet.Contains(k)&&added.Add(k))ordered.Add(k);}
+        for(int i=0;i<choices.Length;i++){string k=choices[i];if(added.Add(k))ordered.Add(k);}
+        keys=ordered.ToArray();
         ls=Put(new CheckedListBox{CheckOnClick=true,IntegralHeight=false},12,39,280,260);
-        foreach(string k in keys)ls.Items.Add((k[0]=='1'?"一级    ":"二级    ")+k.Substring(1),selected.Contains(k));
+        for(int i=0;i<keys.Length;i++){string k=keys[i];ls.Items.Add((k[0]=='1'?"一级    ":"二级    ")+k.Substring(1),selected.Contains(k));}
         count=Lab(ls.CheckedItems.Count+" / 10",14,312,80,28);
         ls.ItemCheck+=OnItemCheck;
         Btn("确定",122,312,82,28,Accept);
-        Btn("取消",210,312,82,28,Close);
+        Btn("取消",210,312,82,28,OnCloseClick);
     }
     void OnItemCheck(object o,ItemCheckEventArgs e){
         if(e.NewValue==CheckState.Checked&&ls.CheckedItems.Count>=10)e.NewValue=CheckState.Unchecked;
         count.Text=(ls.CheckedItems.Count+(e.NewValue==e.CurrentValue?0:e.NewValue==CheckState.Checked?1:-1))+" / 10";
     }
-    void Accept(){Result=ls.CheckedIndices.Cast<int>().Select(i=>keys[i]).Take(10).ToList();DialogResult=DialogResult.OK;}
+    void Accept(object s,EventArgs e){
+        Result=new List<string>(Math.Min(10,ls.CheckedIndices.Count));
+        for(int i=0;i<ls.CheckedIndices.Count&&Result.Count<10;i++)Result.Add(keys[ls.CheckedIndices[i]]);
+        DialogResult=DialogResult.OK;
+    }
 }
 public partial class Window {
     Panel strip;
     Button choose,starButton;
-    string[] Choices(){return db.Groups.Select(g=>"1"+g).Concat(new[]{"2"+Library.ComboTag}).Concat(AllTags.Select(t=>"2"+t)).Distinct().ToArray();}
+    string[] Choices(){
+        var all=AllTags;
+        var seen=new HashSet<string>();
+        var list=new List<string>(db.Groups.Count+all.Length+1);
+        for(int i=0;i<db.Groups.Count;i++){string k="1"+db.Groups[i];if(seen.Add(k))list.Add(k);}
+        string combo="2"+Library.ComboTag;if(seen.Add(combo))list.Add(combo);
+        for(int i=0;i<all.Length;i++){string k="2"+all[i];if(seen.Add(k))list.Add(k);}
+        return list.ToArray();
+    }
     void EditPins(){
         using(var d=new PinDialog(Choices(),db.Pins)){
             if(OpenDialog(d)!=DialogResult.OK)return;
@@ -96,7 +112,8 @@ public partial class Window {
                 c.Dispose();
             }
             var valid=new HashSet<string>(Choices());
-            foreach(string k in db.Pins){
+            for(int i=0;i<db.Pins.Count;i++){
+                string k=db.Pins[i];
                 if(!valid.Contains(k))continue;
                 string name=k.Substring(1);bool first=k[0]=='1';
                 var b=new FilterButton{Text=name,Tag=k,UseMnemonic=false,AutoEllipsis=true,TabStop=false};
@@ -135,11 +152,13 @@ public partial class Window {
     }
     void SyncBox(ComboBox box,HashSet<string> set,bool ignoreCase){
         if(set.Count>0){
-            var drop=new List<string>();
-            foreach(string t in set)if(FindBoxIndex(box,t,ignoreCase)<1)drop.Add(t);
-            foreach(string t in drop)set.Remove(t);
+            List<string> drop=null;
+            foreach(string t in set)if(FindBoxIndex(box,t,ignoreCase)<1){if(drop==null)drop=new List<string>();drop.Add(t);}
+            if(drop!=null)for(int i=0;i<drop.Count;i++)set.Remove(drop[i]);
         }
-        box.SelectedIndex=set.Count==0?0:FindBoxIndex(box,set.First(),ignoreCase);
+        string first=null;
+        if(set.Count>0)foreach(string t in set){first=t;break;}
+        box.SelectedIndex=first==null?0:FindBoxIndex(box,first,ignoreCase);
         box.Invalidate();
     }
     void InitFilter(ComboBox box,HashSet<string> set){
@@ -172,7 +191,7 @@ public partial class Window {
     }
     void OnFilterSelectedIndexChanged(object o,EventArgs e){ApplyFilterBox((ComboBox)o);}
     void OnFilterCommitted(object o,EventArgs e){var box=(ComboBox)o;if(((HashSet<string>)box.Tag).Count>1)ApplyFilterBox(box);}
-    IEnumerable<Entry> Results(){
+    List<Entry> Results(){
         return db.Filter(view,firstFilters,secondFilters,search.Text);
     }
     void LayoutStrip(){

@@ -93,15 +93,24 @@ public partial class Window {
                   richClip.GetDataPresent(PngClipboardFormat,false),"snapshot clipboard formats");
         }
         using(var emptySnap=new ClipboardSnapshot{WasEmpty=true})Check(!emptySnap.Empty,"empty clipboard snapshot");
-        System.Threading.Tasks.Task.Run(async ()=>{
-            int writes=0,enters=0;
-            Func<System.Threading.Tasks.Task<bool>> write=()=>{writes++;return System.Threading.Tasks.Task.FromResult(true);};
-            Func<System.Threading.Tasks.Task<bool>> enterTask=()=>{enters++;return System.Threading.Tasks.Task.FromResult(true);};
-            Check(await WriteThenEnter(false,write,enterTask)==SendResult.Inserted&&writes==1&&enters==0,"write only");
-            Check(await WriteThenEnter(true,write,enterTask)==SendResult.Entered&&writes==2&&enters==1,"one Enter");
-            Check(await WriteThenEnter(true,()=>System.Threading.Tasks.Task.FromResult(false),enterTask)==SendResult.Failed&&enters==1,"no Enter on failure");
-            Check(await WriteThenEnter(true,write,()=>System.Threading.Tasks.Task.FromResult(false))==SendResult.Stopped,"cancel Enter after focus loss");
-        }).GetAwaiter().GetResult();
+        int writes=0,enters=0;
+        Func<bool> write=()=>{writes++;return true;};
+        Func<bool> enterFn=()=>{enters++;return true;};
+        Check(DecideSendOutcome(write(),false,enterFn)==SendResult.Inserted&&writes==1&&enters==0,"write only");
+        Check(DecideSendOutcome(write(),true,enterFn)==SendResult.Entered&&writes==2&&enters==1,"one Enter");
+        Check(DecideSendOutcome(false,true,enterFn)==SendResult.Failed&&enters==1,"no Enter on failure");
+        Check(DecideSendOutcome(write(),true,()=>false)==SendResult.Stopped,"cancel Enter after focus loss");
+        // Verify palette-packed icons, 4bpp Win32 icon extraction, and no clrcompression.dll loaded.
+        Check(Classic.AppIcon!=null&&Classic.AppIcon.Width>=16,"extracted app icon");
+        foreach(var bmp in new[]{ActionIcons.Copy,ActionIcons.Edit,ActionIcons.Save,ActionIcons.Clear,ActionIcons.Send,ActionIcons.New}){
+            bool nonEmpty=false;
+            for(int y=0;y<bmp.Height&&!nonEmpty;y++)for(int x=0;x<bmp.Width;x++)if(bmp.GetPixel(x,y).A>0){nonEmpty=true;break;}
+            Check(nonEmpty,"palette action icon non-empty");
+        }
+        bool hasCompression=false;
+        foreach(ProcessModule mod in Process.GetCurrentProcess().Modules)
+            if(mod.ModuleName.IndexOf("clrcompression",StringComparison.OrdinalIgnoreCase)>=0){hasCompression=true;break;}
+        Check(!hasCompression,"no clrcompression.dll loaded");
     }
     static void TestRows(string dir){
         var db=Library.Default();
@@ -408,10 +417,10 @@ public partial class Window {
                     for(int i=0;i<ls.Items.Count;i++)ls.SetItemChecked(i,true);
                     Check(ls.Items.Count>10&&ls.CheckedItems.Count==10,"pin limit");
                 }
-                // Regression: PruneDeletedEntries returns false when nothing deleted and true when picked item removed.
+                // Regression: PruneDeletedEntries returns false when nothing deleted and clears stale transient refs.
                 Check(!f.PruneDeletedEntries(),"prune no-op");
-                var doomed=f.picked[0];f.db.Items.Remove(doomed);
-                Check(f.PruneDeletedEntries()&&f.picked.Count==1&&!f.picked.Contains(doomed),"prune deleted picked");
+                var doomed=f.picked[0];f.menuEntry=doomed;f.rowPickerEntry=doomed;f.db.Items.Remove(doomed);
+                Check(f.PruneDeletedEntries()&&f.picked.Count==1&&!f.picked.Contains(doomed)&&f.menuEntry==null&&f.rowPickerEntry==null,"prune deleted picked and refs");
                 f.db.Items.Insert(1,doomed);f.picked.Insert(0,doomed);f.SelectionChanged(true);
                 Check(f.picked.Count==2,"quick add");
                 Snap(f,Path.Combine(dir,"picked.png"));f.quick.SelectItem(2,click);f.quick.SelectItem(1,click);

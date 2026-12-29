@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 
 namespace Leitschm {
@@ -17,18 +17,33 @@ public partial class Window {
         string draft;
         return drafts.TryGetValue(p,out draft)?draft:p.Body;
     }
+    string JoinPicked(bool bodies){
+        var sb=new StringBuilder();
+        string sep=bodies?db.Joiner:" → ";
+        for(int i=0;i<picked.Count;i++){
+            if(i>0)sb.Append(sep);
+            sb.Append(bodies?BodyOf(picked[i]):picked[i].Title);
+        }
+        return sb.ToString();
+    }
     void RefreshBody(){
         Entry previous=shown;
         if(shown!=null&&changed)drafts[shown]=preview.Text;
         int n=picked.Count;
         shown=n==0?Current:n==1?picked[0]:null;
-        original=shown!=null?shown.Body:n>1?String.Join(db.Joiner,picked.Select(BodyOf)):"";
+        original=shown!=null?shown.Body:n>1?JoinPicked(true):"";
         string text;
         if(shown!=null&&drafts.TryGetValue(shown,out text))drafts.Remove(shown);
         else text=original;
-        if(n>0)desc.Text="已选 "+n+" 条　"+String.Join(" → ",picked.Select(x=>x.Title));
-        else if(shown!=null)desc.Text=(shown.Combo?Library.ComboTag+"　":"")+shown.Group+"　"+String.Join("  ",shown.Labels.Select(x=>"#"+x));
-        else desc.Text="";
+        if(n>0)desc.Text="已选 "+n+" 条　"+JoinPicked(false);
+        else if(shown!=null){
+            var sb=new StringBuilder();
+            if(shown.Combo){sb.Append(Library.ComboTag);sb.Append('　');}
+            sb.Append(shown.Group);sb.Append('　');
+            var labels=shown.Labels;
+            for(int i=0;i<labels.Length;i++){if(i>0)sb.Append("  ");sb.Append('#');sb.Append(labels[i]);}
+            desc.Text=sb.ToString();
+        }else desc.Text="";
         LayoutBody();
         clear.Enabled=n>0||shown!=null;
         preview.ReadOnly=shown==null&&n==0;
@@ -41,7 +56,7 @@ public partial class Window {
         changed=text!=original;
         UpdateActions();
     }
-    void BodyChanged(){
+    void OnPreviewTextChanged(object o,EventArgs e){
         if(loadingBody)return;
         // Most keystrokes change the length. Avoid reading the entire text for those.
         bool modified=preview.TextLength!=original.Length||preview.Text!=original;
@@ -75,7 +90,9 @@ public partial class Window {
     }
     void ReviewDraft(){
         if(!changed&&drafts.Count>0){
-            picked.Clear();picked.Add(drafts.Keys.First());
+            Entry first=null;
+            foreach(var k in drafts.Keys){first=k;break;}
+            picked.Clear();picked.Add(first);
             SelectionChanged(true);
             if(view==0)quick.Invalidate();else list.Invalidate();
         }
@@ -99,8 +116,9 @@ public partial class Window {
     }
     void Edit(Entry p,bool combo){
         if(combo&&picked.Count<2)return;
-        var input=p==null?new Entry{Title="",Group=Group??db.Groups.FirstOrDefault()??Library.DefaultGroup,
-            Tags=String.Join(" ",secondFilters.Where(x=>x!=Library.ComboTag)),Body=combo?preview.Text:"",Combo=combo}:p.Clone();
+        string defGroup=Group??(db.Groups.Count>0?db.Groups[0]:Library.DefaultGroup);
+        var input=p==null?new Entry{Title="",Group=defGroup,
+            Tags=Entry.JoinTags(secondFilters),Body=combo?preview.Text:"",Combo=combo}:p.Clone();
         if(p!=null)input.Body=BodyOf(p);
         using(var d=new Editor(input,db.Groups,AllTags)){
             if(OpenDialog(d)!=DialogResult.OK)return;
@@ -126,8 +144,14 @@ public partial class Window {
         var alive=new HashSet<Entry>(db.Items);
         bool affected=false;
         if(shown!=null&&!alive.Contains(shown)){shown=null;changed=false;affected=true;}
-        foreach(var k in drafts.Keys.Where(x=>!alive.Contains(x)).ToList())drafts.Remove(k);
-        if(picked.RemoveAll(x=>!alive.Contains(x))>0)affected=true;
+        if(menuEntry!=null&&!alive.Contains(menuEntry))menuEntry=null;
+        if(rowPicker==null&&rowPickerEntry!=null&&!alive.Contains(rowPickerEntry))rowPickerEntry=null;
+        if(drafts.Count>0){
+            List<Entry> dead=null;
+            foreach(var k in drafts.Keys)if(!alive.Contains(k)){if(dead==null)dead=new List<Entry>();dead.Add(k);}
+            if(dead!=null)for(int i=0;i<dead.Count;i++)drafts.Remove(dead[i]);
+        }
+        for(int i=picked.Count-1;i>=0;i--)if(!alive.Contains(picked[i])){picked.RemoveAt(i);affected=true;}
         return affected;
     }
     void Delete(Entry p){
@@ -156,7 +180,11 @@ public partial class Window {
             dirty=wasDirty;
             return false;
         }
-        foreach(var p in set)ForgetDraft(p);
+        foreach(var p in set){
+            ForgetDraft(p);
+            if(menuEntry==p)menuEntry=null;
+            if(rowPicker==null&&rowPickerEntry==p)rowPickerEntry=null;
+        }
         bool removed=picked.RemoveAll(set.Contains)>0;
         Reload(true,null);
         if(removed)SelectionChanged(true);

@@ -4,7 +4,6 @@ using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Leitschm {
 public class Classic : Form {
@@ -30,13 +29,15 @@ public class Classic : Form {
         BackColor=Silver;FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;
         DoubleBuffered=true;ResizeRedraw=true;KeyPreview=true;
         ClientSize=new Size(U(width),U(height));StartPosition=FormStartPosition.CenterParent;
-        close=Btn("×",width-25,6,19,17,delegate{Close();});close.Font=CloseFont;
+        close=Btn("×",width-25,6,19,17,OnCloseClick);close.Font=CloseFont;
         close.Anchor=AnchorStyles.Right|AnchorStyles.Top;close.TabStop=false;
         if(main){
-            mini=Btn("_",width-45,6,19,17,delegate{Collapse();});
+            mini=Btn("_",width-45,6,19,17,OnMiniClick);
             mini.Font=MiniFont;mini.Anchor=close.Anchor;mini.TabStop=false;
         }
     }
+    protected void OnCloseClick(object s,EventArgs e){Close();}
+    void OnMiniClick(object s,EventArgs e){Collapse();}
     protected virtual void Collapse(){Close();}
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
     [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
@@ -57,9 +58,9 @@ public class Classic : Form {
     public T Put<T>(T c,int x,int y,int w,int h) where T:Control {
         c.SetBounds(U(x),U(y),U(w),U(h));Controls.Add(c);return c;
     }
-    public Button Btn(string s,int x,int y,int w,int h,Action f){
+    public Button Btn(string s,int x,int y,int w,int h,EventHandler f){
         var b=Put(new Button{Text=s,BackColor=Silver,UseVisualStyleBackColor=false,FlatStyle=FlatStyle.Standard,UseMnemonic=false},x,y,w,h);
-        b.Click+=(a,e)=>f();return b;
+        if(f!=null)b.Click+=f;return b;
     }
     public Label Lab(string s,int x,int y,int w,int h){
         return Put(new Label{Text=s,TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false,AutoEllipsis=true},x,y,w,h);
@@ -83,7 +84,7 @@ public class Editor:Classic {
     readonly ContextMenu tmenu=new ContextMenu();
     readonly Button pickTag;
     readonly bool combo;
-    public Editor(Entry p,List<string> groups,IEnumerable<string> tags):base(p.Id==null?"新增提示词":"编辑提示词",398,375){
+    public Editor(Entry p,List<string> groups,string[] tags):base(p.Id==null?"新增提示词":"编辑提示词",398,375){
         Value=p.Clone();combo=p.Combo;
         Lab("标题",12,36,44,24);title=Put(new TextBox{Text=p.Title},59,37,326,24);
         Lab("一级标签",9,68,59,24);group=Drop(70,68,181,true);
@@ -91,23 +92,23 @@ public class Editor:Classic {
         if(combo)Lab(Library.ComboTag,271,68,112,24);
         Lab("二级标签",9,100,59,24);tag=Put(new TextBox{Text=p.Tags},70,100,315,24);
         Lab("空格或逗号分隔",59,125,200,18).ForeColor=Color.FromArgb(70,70,70);
-        foreach(string s in tags)tmenu.MenuItems.Add(new MenuItem(s.Replace("&","&&"),OnPickTagItem){Tag=s});
+        for(int i=0;i<tags.Length;i++)tmenu.MenuItems.Add(new MenuItem(tags[i].Replace("&","&&"),OnPickTagItem){Tag=tags[i]});
         pickTag=Btn("已有标签 ▾",285,125,100,23,ShowTagMenu);
         Lab("内容",12,133,44,22);
         body=Put(new TextBox{Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,Text=p.Body,MaxLength=1000000},12,155,373,169);
         var save=Btn("保存",207,336,85,27,Save);
         save.Image=ActionIcons.Save;save.TextImageRelation=TextImageRelation.ImageBeforeText;
-        Btn("取消",300,336,85,27,Close);
+        Btn("取消",300,336,85,27,OnCloseClick);
         AcceptButton=save;
     }
-    void ShowTagMenu(){if(tmenu.MenuItems.Count>0)tmenu.Show(pickTag,new Point(0,pickTag.Height));}
+    void ShowTagMenu(object s,EventArgs e){if(tmenu.MenuItems.Count>0)tmenu.Show(pickTag,new Point(0,pickTag.Height));}
     void OnPickTagItem(object s,EventArgs e){tag.Text=String.Join(" ",Entry.Split(tag.Text+" "+(string)((MenuItem)s).Tag));}
-    void Save(){
+    void Save(object s,EventArgs e){
         if(title.Text.Trim()==""){title.Focus();return;}
         if(group.Text.Trim()==""){group.Focus();return;}
         if(body.Text.Trim()==""){body.Focus();return;}
         Value.Title=title.Text.Trim();Value.Group=group.Text.Trim();Value.Body=body.Text.Trim();
-        Value.Tags=String.Join(" ",Entry.Split(tag.Text).Where(t=>t!=Library.ComboTag));Value.Combo=combo;Value.Mine=true;
+        Value.Tags=Entry.JoinTags(Entry.Split(tag.Text));Value.Combo=combo;Value.Mine=true;
         if(Value.Id==null)Value.Id=Guid.NewGuid().ToString("N");
         DialogResult=DialogResult.OK;
     }
@@ -116,20 +117,21 @@ public class Editor:Classic {
 }
 public class GroupsDialog:Classic {
     enum RemoveChoice { Cancel, TagOnly, WithItems }
+    static void FocusCancel(object s,EventArgs e){var b=((Form)s).CancelButton as Control;if(b!=null)b.Focus();}
     static RemoveChoice AskRemove(IWin32Window owner,string title,string text,bool allowTagOnly){
         using(var d=new Classic(title,368,168)){
             var msg=d.Lab(text,14,36,340,70);
             msg.TextAlign=ContentAlignment.TopLeft;msg.AutoEllipsis=false;
-            RemoveChoice choice=RemoveChoice.Cancel;
-            var keep=d.Btn("只删标签",14,122,96,28,()=>{choice=RemoveChoice.TagOnly;d.Close();});
-            keep.Enabled=allowTagOnly;
-            var all=d.Btn("连同内容删除",118,122,132,28,()=>{choice=RemoveChoice.WithItems;d.Close();});
-            all.ForeColor=Color.Maroon;
-            var cancel=d.Btn("取消",258,122,96,28,d.Close);
+            var keep=d.Btn("只删标签",14,122,96,28,null);
+            keep.DialogResult=DialogResult.Yes;keep.Enabled=allowTagOnly;
+            var all=d.Btn("连同内容删除",118,122,132,28,null);
+            all.DialogResult=DialogResult.No;all.ForeColor=Color.Maroon;
+            var cancel=d.Btn("取消",258,122,96,28,null);
+            cancel.DialogResult=DialogResult.Cancel;
             d.CancelButton=cancel;
-            d.Shown+=(s,e)=>cancel.Focus();
-            d.ShowDialog(owner);
-            return choice;
+            d.Shown+=FocusCancel;
+            var res=d.ShowDialog(owner);
+            return res==DialogResult.Yes?RemoveChoice.TagOnly:res==DialogResult.No?RemoveChoice.WithItems:RemoveChoice.Cancel;
         }
     }
     public bool Changed;
@@ -146,11 +148,11 @@ public class GroupsDialog:Classic {
         box=Put(new TextBox(),12,219,298,25);
         Reset();Changed=false;
         ls.SelectedIndexChanged+=OnSelect;
-        add=Btn("新建",12,250,94,26,AddGroup);
-        renameButton=Btn("重命名",114,250,94,26,RenameItem);
+        add=Btn("新建",12,250,94,26,OnApplyClick);
+        renameButton=Btn("重命名",114,250,94,26,OnApplyClick);
         level.SelectedIndexChanged+=OnLevelChanged;
         Btn("移除",216,250,94,26,RemoveItem);
-        Btn("完成",216,299,94,27,Close);
+        Btn("完成",216,299,94,27,OnCloseClick);
     }
     void Reset(){
         ls.Items.Clear();
@@ -158,8 +160,7 @@ public class GroupsDialog:Classic {
         box.Clear();Changed=true;
     }
     void OnSelect(object s,EventArgs e){if(ls.SelectedIndex>=0)box.Text=(string)ls.SelectedItem;}
-    void AddGroup(){Apply(false);}
-    void RenameItem(){Apply(true);}
+    void OnApplyClick(object s,EventArgs e){Apply(s==renameButton);}
     void Apply(bool rename){
         string value=box.Text.Trim(),old=(string)ls.SelectedItem;
         if(level.SelectedIndex==1){
@@ -167,13 +168,13 @@ public class GroupsDialog:Classic {
             if(old==null||value==old||value==Library.ComboTag||parts.Length!=1||parts[0]!=value){box.SelectAll();box.Focus();return;}
             bool sameCaseDiff=String.Equals(old,value,StringComparison.OrdinalIgnoreCase);
             string existing=null;
-            foreach(string x in ls.Items)if(String.Equals(x,value,StringComparison.OrdinalIgnoreCase)){existing=x;break;}
+            for(int i=0;i<ls.Items.Count;i++){string x=(string)ls.Items[i];if(String.Equals(x,value,StringComparison.OrdinalIgnoreCase)){existing=x;break;}}
             if(!sameCaseDiff&&existing!=null&&!Confirm(this,"将「"+old+"」合并到「"+existing+"」？"))return;
             db.ReplaceTag(old,value);Reset();ls.SelectedItem=value;return;
         }
         if(value==""||db.Groups.Contains(value)||rename&&old==null){box.Focus();box.SelectAll();return;}
         if(rename){
-            foreach(var p in db.Items)if(p.Group==old)p.Group=value;
+            for(int i=0;i<db.Items.Count;i++)if(db.Items[i].Group==old)db.Items[i].Group=value;
             int idx=db.Groups.IndexOf(old);if(idx>=0)db.Groups[idx]=value;
             for(int i=0;i<db.Pins.Count;i++)if(db.Pins[i]=="1"+old)db.Pins[i]="1"+value;
         }else db.Groups.Add(value);
@@ -184,11 +185,11 @@ public class GroupsDialog:Classic {
         renameButton.SetBounds(Classic.U(add.Visible?114:12),add.Top,Classic.U(add.Visible?94:196),add.Height);
         renameButton.Text=add.Visible?"重命名":"重命名 / 合并";
     }
-    void RemoveItem(){
+    void RemoveItem(object s,EventArgs e){
         string g=(string)ls.SelectedItem;if(g==null)return;
         if(level.SelectedIndex==1){
             int count=0;
-            foreach(var x in db.Items)if(x.Labels.Contains(g,StringComparer.OrdinalIgnoreCase))count++;
+            for(int i=0;i<db.Items.Count;i++)if(Entry.HasLabel(db.Items[i].Labels,g))count++;
             RemoveChoice choice=count==0?RemoveChoice.TagOnly:AskRemove(this,"移除二级标签",
                 "有 "+count+" 条提示词带有二级标签「"+g+"」。\r\n可只移除该标签并保留内容，或连同这 "+count+" 条内容一起删除。",true);
             if(choice==RemoveChoice.Cancel)return;
@@ -196,7 +197,7 @@ public class GroupsDialog:Classic {
             return;
         }
         int n=0;
-        foreach(var x in db.Items)if(x.Group==g)n++;
+        for(int i=0;i<db.Items.Count;i++)if(db.Items[i].Group==g)n++;
         RemoveChoice pick=n==0?RemoveChoice.TagOnly:AskRemove(this,"移除一级标签",
             g=="未分类"
                 ?"「未分类」下有 "+n+" 条提示词，无法只删标签。\r\n如需移除，可连同这 "+n+" 条内容一起删除。"
@@ -208,7 +209,7 @@ public class GroupsDialog:Classic {
 }
 public class Rail:Form {
     internal static Size ButtonSize {get{return new Size(2*Classic.U(19),2*Classic.U(17));}}
-    public event Action Wake,Placed;
+    public Action Wake,Placed;
     internal Action BeforeActivate;
     public bool ByHover,BlockHover;
     Point offset,start;

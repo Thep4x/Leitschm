@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -39,7 +38,7 @@ public partial class Window:Classic {
     // Native selection can change before WinForms synchronizes SelectedItems.
     Entry Current {
         get{
-            if(view==0)return picked.LastOrDefault();
+            if(view==0)return picked.Count>0?picked[picked.Count-1]:null;
             int i=list.SelectedIndex;
             return i>=0&&i<list.Items.Count?(Entry)list.Items[i]:null;
         }
@@ -51,24 +50,64 @@ public partial class Window:Classic {
     string[] allTags;
     string[] AllTags {get{return allTags??(allTags=db.AllTags());}}
     void InvalidateTags(){allTags=null;}
+    enum Cmd {
+        Add,Star,Manage,Options,Reset,Pins,Restore,Edit,Clear,SaveCombo,Copy,Send,
+        Open,Collapse,Quit,Import,Export,
+        MenuCopy,MenuToggle,MenuFav,MenuEdit,MenuClone,MenuDelete,DeletePicked
+    }
+    EventHandler cmdHandler;
+    Entry menuEntry;
+    Button CmdBtn(string s,int x,int y,int w,int h,Cmd cmd){
+        var b=Btn(s,x,y,w,h,cmdHandler);b.Tag=cmd;return b;
+    }
+    MenuItem CmdMenu(string s,Cmd cmd){return new MenuItem(s,cmdHandler){Tag=cmd};}
+    void OnCmd(object s,EventArgs e){
+        var c=s as Control;
+        switch((Cmd)(c!=null?c.Tag:((MenuItem)s).Tag)){
+            case Cmd.Add:Edit(null,false);break;
+            case Cmd.Star:Favorite(StarTarget);break;
+            case Cmd.Manage:Manage();break;
+            case Cmd.Options:ShowOptions();break;
+            case Cmd.Reset:ResetFilters();break;
+            case Cmd.Pins:EditPins();break;
+            case Cmd.Restore:RestoreBody();break;
+            case Cmd.Edit:if(changed)SaveBody();else Edit(shown,false);break;
+            case Cmd.Clear:ClearSelection();break;
+            case Cmd.SaveCombo:Edit(null,true);break;
+            case Cmd.Copy:CopyText();break;
+            case Cmd.Send:SendText();break;
+            case Cmd.Open:OpenPanel();break;
+            case Cmd.Collapse:Collapse();break;
+            case Cmd.Quit:Quit();break;
+            case Cmd.Import:Transfer(false);break;
+            case Cmd.Export:Transfer(true);break;
+            case Cmd.MenuCopy:if(menuEntry!=null)CopyText(menuEntry);break;
+            case Cmd.MenuToggle:Toggle(menuEntry);break;
+            case Cmd.MenuFav:Favorite(menuEntry);break;
+            case Cmd.MenuEdit:Edit(menuEntry,false);break;
+            case Cmd.MenuClone:if(menuEntry!=null){var v=menuEntry.Clone();v.Id=null;v.Fav=false;v.Body=BodyOf(menuEntry);Edit(v,false);}break;
+            case Cmd.MenuDelete:Delete(menuEntry);break;
+            case Cmd.DeletePicked:DeletePicked();break;
+        }
+    }
     public Window(Library data,bool test=false):base("Leitschm",390,520,true) {
-        db=data; StartPosition=FormStartPosition.Manual;TopMost=db.Pin;
+        db=data; cmdHandler=OnCmd; StartPosition=FormStartPosition.Manual;TopMost=db.Pin;
         MinimumSize=new Size(U(370),U(410));
         tips.SetToolTip(close,"收到托盘");tips.SetToolTip(mini,"收起  Esc");
         var hover=HoverSwitch();
-        var add=Btn("",8,32,30,25,()=>Edit(null,false));tips.SetToolTip(add,"新增  Ctrl+N");
+        var add=CmdBtn("",8,32,30,25,Cmd.Add);tips.SetToolTip(add,"新增  Ctrl+N");
         add.Image=ActionIcons.New;add.AccessibleName="新增";
-        var star=starButton=Btn("",41,32,30,25,()=>Favorite(StarTarget));
+        var star=starButton=CmdBtn("",41,32,30,25,Cmd.Star);
         star.AccessibleName="收藏";tips.SetToolTip(star,"收藏  Ctrl+D");
         star.Paint+=OnStarPaint;
-        Btn("标签管理",77,32,80,25,Manage);
-        optionsButton=Btn("选项 ▾",160,32,70,25,Options);
+        CmdBtn("标签管理",77,32,80,25,Cmd.Manage);
+        optionsButton=CmdBtn("选项 ▾",160,32,70,25,Cmd.Options);
         pinned=Put(new CheckBox{Text="置顶",Checked=db.Pin},328,33,54,24);pinned.Anchor=AnchorStyles.Right|AnchorStyles.Top;
-        pinned.CheckedChanged+=(o,e)=>{db.Pin=TopMost=pinned.Checked;Persist();};
+        pinned.CheckedChanged+=OnPinnedChanged;
         Lab("搜索",9,64,37,24);
         search=Put(new TextBox(),46,65,133,25);search.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
         tips.SetToolTip(search,"Ctrl+F　多个关键词用空格隔开");
-        var reset=Btn("×",181,64,22,24,ResetFilters);
+        var reset=CmdBtn("×",181,64,22,24,Cmd.Reset);
         groups=Drop(207,65,87);tags=Drop(298,65,84);
         tips.SetToolTip(reset,"清除筛选");tips.SetToolTip(groups,"一级标签");tips.SetToolTip(tags,"二级标签");
         groups.DropDownWidth=U(155);tags.DropDownWidth=U(140);
@@ -81,54 +120,69 @@ public partial class Window:Classic {
         count=Lab("",320,95,62,25);count.TextAlign=ContentAlignment.MiddleRight;count.Anchor=reset.Anchor;
         list=Put(new SmoothListBox{IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=U(24),BorderStyle=BorderStyle.Fixed3D,OpenCell=OpenTagCell},8,122,374,225);
         list.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
-        list.VisibleChanged+=(o,e)=>{if(!list.Visible&&rowPicker!=null)rowPicker.Close();};
+        list.VisibleChanged+=OnListVisibleChanged;
         quick=Put(new QuickPanel(),8,122,374,232);
         strip=Put(new Panel(),8,122,340,24);
-        choose=Btn("…",354,122,27,23,EditPins);tips.SetToolTip(choose,"编辑常驻标签");
-        SizeChanged+=(o,e)=>LayoutStrip();
+        choose=CmdBtn("…",354,122,27,23,Cmd.Pins);tips.SetToolTip(choose,"编辑常驻标签");
+        SizeChanged+=OnWindowSizeChanged;
         quick.Picked=picked.Contains;
-        quick.SelectItem=(index,e)=>{
-            if(index<0){if(picked.Count>=2)Popup(BuildPickedMenu(),quick,e.Location);return;}
-            if(e.Button==MouseButtons.Left)Toggle(quick[index]);
-            else if(e.Button==MouseButtons.Right)ItemMenu(quick,e.Location,quick[index]);
-        };
+        quick.SelectItem=OnQuickSelect;
         list.DrawItem+=PaintItem;
-        list.SelectedIndexChanged+=(o,e)=>{if(!busy)SelectionChanged();};
+        list.SelectedIndexChanged+=OnListSelectedIndexChanged;
         list.MouseDown+=ListMouse;
-        list.MouseMove+=(o,e)=>list.Cursor=TagColumn(e.X)>0&&list.IndexFromPoint(e.Location)>=0?Cursors.Hand:Cursors.Default;
-        list.MouseDoubleClick+=(o,e)=>ListDoubleClick(e);
+        list.MouseMove+=OnListMouseMove;
+        list.MouseDoubleClick+=ListDoubleClick;
         desc=Lab("",9,351,370,22);desc.Anchor=AnchorStyles.Left|AnchorStyles.Bottom|AnchorStyles.Right;
-        restore=Btn("还原",324,351,58,22,RestoreBody);restore.Anchor=AnchorStyles.Right|AnchorStyles.Bottom;
+        restore=CmdBtn("还原",324,351,58,22,Cmd.Restore);restore.Anchor=AnchorStyles.Right|AnchorStyles.Bottom;
         tips.SetToolTip(restore,"放弃本次正文改动");
         preview=Put(new TextBox{Multiline=true,AcceptsReturn=true,MaxLength=1000000,ScrollBars=ScrollBars.Vertical},8,375,374,93);
         preview.Anchor=desc.Anchor;
-        preview.TextChanged+=(o,e)=>BodyChanged();
-        edit=Btn("",8,476,36,28,()=>{if(changed)SaveBody();else Edit(shown,false);});
-        clear=Btn("",47,476,36,28,ClearSelection);
+        preview.TextChanged+=OnPreviewTextChanged;
+        edit=CmdBtn("",8,476,36,28,Cmd.Edit);
+        clear=CmdBtn("",47,476,36,28,Cmd.Clear);
         clear.Image=ActionIcons.Clear;clear.AccessibleName="清空";tips.SetToolTip(clear,"清空选择");
-        save=Btn("存为组合",86,476,82,28,()=>Edit(null,true));
-        copy=Btn("",275,476,52,28,()=>CopyText());
+        save=CmdBtn("存为组合",86,476,82,28,Cmd.SaveCombo);
+        copy=CmdBtn("",275,476,52,28,Cmd.Copy);
         copy.Image=ActionIcons.Copy;copy.AccessibleName="复制";tips.SetToolTip(copy,"复制  Ctrl+Enter");
-        send=Btn("",330,476,52,28,SendText);
+        send=CmdBtn("",330,476,52,28,Cmd.Send);
         send.Image=ActionIcons.Send;UpdateSendTip();
         send.Anchor=copy.Anchor=AnchorStyles.Bottom|AnchorStyles.Right;
         new BackgroundClick(quick,quick.Pick);
-        new BackgroundClick(list,e=>{
-            if(OpenTagCell(e.Location))return;
-            ListMouse(list,e);
-            if(e.Clicks==2)ListDoubleClick(e);
-        });
-        foreach(Control b in tabs.Cast<Control>().Concat(new Control[]{send,clear,copy,reset,star,restore,pinned,mini,hover}))new BackgroundClick(b);
+        new BackgroundClick(list,OnBackgroundListClick);
+        for(int i=0;i<tabs.Length;i++)new BackgroundClick(tabs[i]);
+        Control[] bgControls={send,clear,copy,reset,star,restore,pinned,mini,hover};
+        for(int i=0;i<bgControls.Length;i++)new BackgroundClick(bgControls[i]);
         clear.Anchor=edit.Anchor=save.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
         status=Lab("",171,476,101,28);status.Anchor=desc.Anchor;status.TextAlign=ContentAlignment.MiddleCenter;
-        status.Click+=(o,e)=>{if(!notice.Enabled&&!changed&&drafts.Count>0)ReviewDraft();};
-        notice.Tick+=(o,e)=>{notice.Stop();NormalStatus();};
-        search.TextChanged+=(o,e)=>RefreshList(null,true);
+        status.Click+=OnStatusClick;
+        notice.Tick+=OnNoticeTick;
+        search.TextChanged+=OnSearchTextChanged;
         InitFilter(groups,firstFilters);InitFilter(tags,secondFilters);
+        sendTimer.Tick+=OnSendTick;
+        restoreTimer.Tick+=OnRestoreTimerTick;
         if(!test)StartShell();else Size=new Size(U(db.W),U(db.H));
         Reload(false,null,false);Tab(0);
-        Shown+=(o,e)=>{if(ContainsFocus)search.Focus();};
+        Shown+=OnWindowShownFocus;
     }
+    void OnPinnedChanged(object o,EventArgs e){db.Pin=TopMost=pinned.Checked;Persist();}
+    void OnListVisibleChanged(object o,EventArgs e){if(!list.Visible&&rowPicker!=null)rowPicker.Close();}
+    void OnWindowSizeChanged(object o,EventArgs e){LayoutStrip();}
+    void OnQuickSelect(int index,MouseEventArgs e){
+        if(index<0){if(picked.Count>=2)Popup(BuildPickedMenu(),quick,e.Location);return;}
+        if(e.Button==MouseButtons.Left)Toggle(quick[index]);
+        else if(e.Button==MouseButtons.Right)ItemMenu(quick,e.Location,quick[index]);
+    }
+    void OnListSelectedIndexChanged(object o,EventArgs e){if(!busy)SelectionChanged();}
+    void OnListMouseMove(object o,MouseEventArgs e){list.Cursor=TagColumn(e.X)>0&&list.IndexFromPoint(e.Location)>=0?Cursors.Hand:Cursors.Default;}
+    void OnBackgroundListClick(MouseEventArgs e){
+        if(OpenTagCell(e.Location))return;
+        ListMouse(list,e);
+        if(e.Clicks==2)ListDoubleClick(list,e);
+    }
+    void OnStatusClick(object o,EventArgs e){if(!notice.Enabled&&!changed&&drafts.Count>0)ReviewDraft();}
+    void OnNoticeTick(object o,EventArgs e){notice.Stop();NormalStatus();}
+    void OnSearchTextChanged(object o,EventArgs e){RefreshList(null,true);}
+    void OnWindowShownFocus(object o,EventArgs e){if(ContainsFocus)search.Focus();}
     void OnStarPaint(object o,PaintEventArgs e){Glyph.Draw(e.Graphics,starButton.ClientRectangle,true,starLit,false);}
     void OnTabClick(object o,EventArgs e){Tab((int)((Control)o).Tag);}
     void UpdateSendTip(){
@@ -178,26 +232,30 @@ public partial class Window:Classic {
         Popup(BuildItemMenu(p),owner,where);
     }
     ContextMenu BuildItemMenu(Entry p){
+        menuEntry=p;
         var m=new ContextMenu();
-        m.MenuItems.Add("复制这一条",(s,a)=>CopyText(p));
-        if(view==0)m.MenuItems.Add(picked.Contains(p)?"取消选中":"选中",(s,a)=>Toggle(p));
-        if(picked.Count>=2)
-            m.MenuItems.Add("合并已选 "+picked.Count+" 条并另存…",(s,a)=>Edit(null,true)).Enabled=save.Enabled;
-        m.MenuItems.Add(p.Fav?"取消收藏":"收藏",(s,a)=>Favorite(p));
+        m.MenuItems.Add(CmdMenu("复制这一条",Cmd.MenuCopy));
+        if(view==0)m.MenuItems.Add(CmdMenu(picked.Contains(p)?"取消选中":"选中",Cmd.MenuToggle));
+        if(picked.Count>=2){
+            var merge=CmdMenu("合并已选 "+picked.Count+" 条并另存…",Cmd.SaveCombo);
+            merge.Enabled=save.Enabled;m.MenuItems.Add(merge);
+        }
+        m.MenuItems.Add(CmdMenu(p.Fav?"取消收藏":"收藏",Cmd.MenuFav));
         m.MenuItems.Add("-");
-        m.MenuItems.Add("编辑…",(s,a)=>Edit(p,false));
-        m.MenuItems.Add("另存副本…",(s,a)=>{var v=p.Clone();v.Id=null;v.Fav=false;v.Body=BodyOf(p);Edit(v,false);});
-        m.MenuItems.Add(picked.Count>=2?"删除这一条…":"删除…",(s,a)=>Delete(p));
+        m.MenuItems.Add(CmdMenu("编辑…",Cmd.MenuEdit));
+        m.MenuItems.Add(CmdMenu("另存副本…",Cmd.MenuClone));
+        m.MenuItems.Add(CmdMenu(picked.Count>=2?"删除这一条…":"删除…",Cmd.MenuDelete));
         if(picked.Count>=2)
-            m.MenuItems.Add("删除已选 "+picked.Count+" 条…",(s,a)=>DeletePicked());
+            m.MenuItems.Add(CmdMenu("删除已选 "+picked.Count+" 条…",Cmd.DeletePicked));
         return m;
     }
     ContextMenu BuildPickedMenu(){
         var m=new ContextMenu();
-        m.MenuItems.Add("合并已选 "+picked.Count+" 条并另存…",(s,a)=>Edit(null,true)).Enabled=save.Enabled;
-        m.MenuItems.Add("删除已选 "+picked.Count+" 条…",(s,a)=>DeletePicked());
+        var merge=CmdMenu("合并已选 "+picked.Count+" 条并另存…",Cmd.SaveCombo);
+        merge.Enabled=save.Enabled;m.MenuItems.Add(merge);
+        m.MenuItems.Add(CmdMenu("删除已选 "+picked.Count+" 条…",Cmd.DeletePicked));
         m.MenuItems.Add("-");
-        m.MenuItems.Add("清空选择",(s,a)=>ClearSelection());
+        m.MenuItems.Add(CmdMenu("清空选择",Cmd.Clear));
         return m;
     }
     void ListMouse(object o,MouseEventArgs e){
@@ -213,7 +271,7 @@ public partial class Window:Classic {
         if(e.X<U(26))Toggle(p);
         else if(e.X>=list.ClientSize.Width-U(26))Favorite(p);
     }
-    void ListDoubleClick(MouseEventArgs e){
+    void ListDoubleClick(object o,MouseEventArgs e){
         if(e.Button==MouseButtons.Left&&e.X>=U(26)&&e.X<list.ClientSize.Width-U(26)&&TagColumn(e.X)==0&&list.IndexFromPoint(e.Location)>=0)
             CopyText(Current);
     }
@@ -254,11 +312,13 @@ public partial class Window:Classic {
         if(refresh)RefreshList(current);
     }
     void LayoutBody(){
-        desc.Visible=desc.Text.Length>0;
-        desc.Top=list.Bottom+U(4)+(view==0?U(25):0);
-        restore.Top=desc.Top;
-        int top=desc.Text.Length>0?desc.Bottom+U(2):desc.Top;
-        preview.SetBounds(preview.Left,top,preview.Width,edit.Top-U(8)-top);
+        bool showDesc=desc.Text.Length>0;
+        desc.Visible=showDesc;
+        int descTop=list.Bottom+U(4)+(view==0?U(25):0);
+        if(desc.Top!=descTop){desc.Top=descTop;restore.Top=descTop;}
+        int top=showDesc?desc.Bottom+U(2):descTop;
+        int h=edit.Top-U(8)-top;
+        if(preview.Top!=top||preview.Height!=h)preview.SetBounds(preview.Left,top,preview.Width,h);
     }
     void Tab(int i,bool refresh=true){
         view=i;strip.Visible=choose.Visible=quick.Visible=i==0;LayoutStrip();list.Visible=i!=0;
@@ -305,14 +365,15 @@ public partial class Window:Classic {
     bool CommitManage(Func<bool> mutate){
         bool wasDirty=dirty;
         var oldItems=new List<Entry>(db.Items);
-        var oldMeta=db.Items.Select(x=>new EntryMeta(x)).ToList();
+        var oldMeta=new EntryMeta[db.Items.Count];
+        for(int i=0;i<db.Items.Count;i++)oldMeta[i]=new EntryMeta(db.Items[i]);
         var oldGroups=new List<string>(db.Groups);
         var oldRecent=new List<string>(db.Recent);
         var oldPins=new List<string>(db.Pins);
         if(!mutate())return false;
         if(!Persist()){
             db.Items=oldItems;
-            for(int i=0;i<oldMeta.Count;i++){oldMeta[i].Entry.Group=oldMeta[i].Group;oldMeta[i].Entry.Tags=oldMeta[i].Tags;}
+            for(int i=0;i<oldMeta.Length;i++){oldMeta[i].Entry.Group=oldMeta[i].Group;oldMeta[i].Entry.Tags=oldMeta[i].Tags;}
             db.Groups=oldGroups;
             db.Recent=oldRecent;
             db.Pins=oldPins;
@@ -325,10 +386,8 @@ public partial class Window:Classic {
         else NormalStatus();
         return true;
     }
-    void Manage(){
-        using(var d=new GroupsDialog(db))
-            CommitManage(()=>{OpenDialog(d);return d.Changed;});
-    }
+    bool RunManageDialog(){using(var d=new GroupsDialog(db)){OpenDialog(d);return d.Changed;}}
+    void Manage(){CommitManage(RunManageDialog);}
     void CopyText(Entry one=null){
         string s=one==null?preview.Text:BodyOf(one);
         if(String.IsNullOrWhiteSpace(s))return;
@@ -374,7 +433,14 @@ public partial class Window:Classic {
         return base.ProcessCmdKey(ref m,key);
     }
     protected override void Dispose(bool disposing){
-        if(disposing){closing=true;ClearPendingClipboardRestore();StopTargetTracking();Watch();tips.Dispose();notice.Dispose();delay.Dispose();idleTrim.Dispose();fallback.Dispose();}
+        if(disposing){
+            closing=true;
+            AbortSend();
+            ClearPendingClipboardRestore();
+            StopTargetTracking();Watch();
+            tips.Dispose();notice.Dispose();delay.Dispose();idleTrim.Dispose();fallback.Dispose();
+            sendTimer.Dispose();restoreTimer.Dispose();
+        }
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e){

@@ -1,6 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
+using System.Text;
 using System.Windows.Forms;
 
 namespace Leitschm {
@@ -29,8 +30,10 @@ class TagPicker:ToolStripDropDown {
         }else{
             checks=new CheckedListBox{CheckOnClick=true};
             choices=checks;
-            foreach(string label in p.Labels.Union(values,StringComparer.OrdinalIgnoreCase))
-                checks.Items.Add(label,p.Labels.Contains(label,StringComparer.OrdinalIgnoreCase));
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var labels=p.Labels;
+            for(int i=0;i<labels.Length;i++)if(seen.Add(labels[i]))checks.Items.Add(labels[i],true);
+            for(int i=0;i<values.Length;i++)if(seen.Add(values[i]))checks.Items.Add(values[i],false);
         }
         choices.IntegralHeight=false;
         choices.SetBounds(U(5),U(25),w-U(13),h);
@@ -65,12 +68,23 @@ class TagPicker:ToolStripDropDown {
             if(!String.IsNullOrEmpty(group))Apply(group);
         }else{
             var added=Entry.Split(extra.Text);
-            if(added.Contains(Library.ComboTag)){
-                title.Text="“"+Library.ComboTag+"”是保留标签，请换个名称";
-                title.ForeColor=Color.Maroon;extra.SelectAll();extra.Focus();
-                return;
+            for(int i=0;i<added.Length;i++){
+                if(added[i]==Library.ComboTag){
+                    title.Text="“"+Library.ComboTag+"”是保留标签，请换个名称";
+                    title.ForeColor=Color.Maroon;extra.SelectAll();extra.Focus();
+                    return;
+                }
             }
-            Apply(String.Join(" ",checks.CheckedItems.Cast<string>().Union(added,StringComparer.OrdinalIgnoreCase)));
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sb=new StringBuilder();
+            for(int i=0;i<checks.CheckedItems.Count;i++){
+                string t=(string)checks.CheckedItems[i];
+                if(seen.Add(t)){if(sb.Length>0)sb.Append(' ');sb.Append(t);}
+            }
+            for(int i=0;i<added.Length;i++){
+                if(seen.Add(added[i])){if(sb.Length>0)sb.Append(' ');sb.Append(added[i]);}
+            }
+            Apply(sb.ToString());
         }
     }
     protected override bool ProcessCmdKey(ref Message m,Keys key){
@@ -82,6 +96,8 @@ class TagPicker:ToolStripDropDown {
 
 public partial class Window {
     TagPicker rowPicker;
+    Entry rowPickerEntry;
+    int rowPickerColumn;
     int ColumnLeft(int column){
         int w=list.ClientSize.Width,x=w-U(26);
         if(column<=2)x-=Math.Min(w/4,U(160));
@@ -110,16 +126,22 @@ public partial class Window {
         ShowTagPicker(index,column);
         return true;
     }
+    void OnRowPickerCommit(string value){
+        var entry=rowPickerEntry;rowPickerEntry=null;
+        if(entry!=null)SetRowTag(entry,rowPickerColumn,value);
+    }
+    void OnRowPickerClosed(object s,ToolStripDropDownClosedEventArgs e){
+        var picker=(TagPicker)s;
+        if(rowPicker==picker)rowPicker=null;
+        DeferDispose(picker);
+    }
     void ShowTagPicker(int index,int column){
         if(index<0||index>=list.Items.Count)return;
         if(rowPicker!=null)rowPicker.Close();
-        var p=(Entry)list.Items[index];
-        var picker=rowPicker=new TagPicker(p,column==1,column==1?db.Groups.ToArray():AllTags,
-            value=>SetRowTag(p,column,value));
-        picker.Closed+=(s,e)=>{
-            rowPicker=null;
-            DeferDispose(picker);
-        };
+        rowPickerEntry=(Entry)list.Items[index];
+        rowPickerColumn=column;
+        var picker=rowPicker=new TagPicker(rowPickerEntry,column==1,column==1?db.Groups.ToArray():AllTags,OnRowPickerCommit);
+        picker.Closed+=OnRowPickerClosed;
         var r=list.GetItemRectangle(index);
         if(Opacity==0)picker.Opacity=0;
         picker.Show(list,new Point(Math.Max(0,ColumnLeft(column+1)-picker.Width),r.Bottom));
@@ -138,7 +160,12 @@ public partial class Window {
             dirty=wasDirty;
             return;
         }
-        bool rebuild=newGroup||(!first&&!tags.Items.Cast<string>().Skip(2).SequenceEqual(AllTags));
+        bool rebuild=newGroup;
+        if(!rebuild&&!first){
+            var all=AllTags;
+            if(tags.Items.Count-2!=all.Length)rebuild=true;
+            else for(int i=0;i<all.Length;i++)if((string)tags.Items[i+2]!=all[i]){rebuild=true;break;}
+        }
         if(rebuild||search.TextLength>0||(first?firstFilters:secondFilters).Count>0){
             int top=list.TopIndex;
             if(rebuild)Reload(true,Current);else RefreshList(Current);

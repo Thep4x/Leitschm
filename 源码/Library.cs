@@ -1,10 +1,8 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
-using System.Linq;
 using System.Collections.Generic;
 
 namespace Leitschm {
@@ -24,10 +22,32 @@ public class Entry {
     public Entry Clone() { return (Entry)MemberwiseClone(); }
     public static string[] Split(string s) {
         if(String.IsNullOrEmpty(s))return Empty;
-        return s.Split(Separators,StringSplitOptions.RemoveEmptyEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var raw=s.Split(Separators,StringSplitOptions.RemoveEmptyEntries);
+        if(raw.Length==0)return Empty;
+        if(raw.Length==1)return raw;
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list=new List<string>(raw.Length);
+        for(int i=0;i<raw.Length;i++)if(seen.Add(raw[i]))list.Add(raw[i]);
+        return list.Count==raw.Length?raw:list.ToArray();
     }
-    public static string Lines(string s) {return s.Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");}
+    internal static bool HasLabel(string[] labels,string tag){
+        for(int i=0;i<labels.Length;i++)if(String.Equals(labels[i],tag,StringComparison.OrdinalIgnoreCase))return true;
+        return false;
+    }
+    internal static string JoinTags(IEnumerable<string> tags){
+        var sb=new StringBuilder();
+        foreach(string t in tags){
+            if(t==Library.ComboTag)continue;
+            if(sb.Length>0)sb.Append(' ');
+            sb.Append(t);
+        }
+        return sb.ToString();
+    }
+    public static string Lines(string s) {
+        if(String.IsNullOrEmpty(s))return s;
+        if(s.IndexOf('\n')<0&&s.IndexOf('\r')<0)return s;
+        return s.Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");
+    }
     public bool MatchFilters(HashSet<string> groups,HashSet<string> tags) {
         if (groups!=null && groups.Count>0 && !groups.Contains(Group)) return false;
         if (tags==null||tags.Count==0||Combo&&tags.Contains(Library.ComboTag))return true;
@@ -273,8 +293,7 @@ public class Library {
         var byTitle=new Dictionary<string,Entry>();
         var groupTag=new Dictionary<string,string>();
         using(var file=Assembly.GetExecutingAssembly().GetManifestResourceStream("phrases"))
-        using(var zip=new DeflateStream(file,CompressionMode.Decompress))
-        using(var r=new StreamReader(zip,Encoding.UTF8)) {
+        using(var r=new StreamReader(file,Encoding.UTF8)) {
             string line;
             while((line=r.ReadLine())!=null) {
                 line=line.Trim();
@@ -304,27 +323,34 @@ public class Library {
     public void Touch(string id){Recent.Remove(id);Recent.Insert(0,id);if(Recent.Count>40)Recent.RemoveRange(40,Recent.Count-40);}
     public void AddGroup(string g){if(!Groups.Contains(g))Groups.Add(g);}
     public string[] AllTags(){
-        return Items.SelectMany(x=>x.Labels)
-            .Where(t=>t!=ComboTag)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(t=>t)
-            .ToArray();
+        var set=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(int i=0;i<Items.Count;i++){
+            var labels=Items[i].Labels;
+            for(int j=0;j<labels.Length;j++)if(labels[j]!=ComboTag)set.Add(labels[j]);
+        }
+        var res=new string[set.Count];
+        set.CopyTo(res);
+        Array.Sort(res);
+        return res;
     }
     public void ReplaceTag(string from,string to){
-        foreach(var e in Items){
-            var parts=Entry.Split(e.Tags);
+        for(int idx=0;idx<Items.Count;idx++){
+            var e=Items[idx];
+            var parts=e.Labels;
+            if(!Entry.HasLabel(parts,from))continue;
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var outList=new List<string>(parts.Length);
+            var sb=new StringBuilder();
             for(int i=0;i<parts.Length;i++){
                 string t=String.Equals(parts[i],from,StringComparison.OrdinalIgnoreCase)?to:parts[i];
-                if(t.Length>0&&seen.Add(t))outList.Add(t);
+                if(t.Length>0&&seen.Add(t)){if(sb.Length>0)sb.Append(' ');sb.Append(t);}
             }
-            e.Tags=String.Join(" ",outList);
+            e.Tags=sb.ToString();
         }
         var seen1=new HashSet<string>();
         var seen2=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var next=new List<string>();
-        foreach(var pin in Pins){
+        var next=new List<string>(Pins.Count);
+        for(int i=0;i<Pins.Count;i++){
+            var pin=Pins[i];
             if(pin==null||pin.Length<2)continue;
             if(pin[0]=='2'){
                 string name=pin.Substring(1);
@@ -365,28 +391,29 @@ public class Library {
         if(deleteItems){
             var ids=new HashSet<string>();
             for(int i=Items.Count-1;i>=0;i--){
-                if(Items[i].Labels.Contains(tag,StringComparer.OrdinalIgnoreCase)){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
+                if(Entry.HasLabel(Items[i].Labels,tag)){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
             }
             if(ids.Count>0)Recent.RemoveAll(ids.Contains);
         }
         ReplaceTag(tag,"");
         return removed;
     }
-    public IEnumerable<Entry> Filter(int tab,HashSet<string> groups,HashSet<string> tags,string search) {
+    public List<Entry> Filter(int tab,HashSet<string> groups,HashSet<string> tags,string search) {
         var keys=Entry.Split(search);
         bool hasFilter=groups!=null&&groups.Count>0||tags!=null&&tags.Count>0;
         var result=new List<Entry>();
         if(tab==3){
             var byId=new Dictionary<string,Entry>(Items.Count);
-            foreach(var p in Items)if(!byId.ContainsKey(p.Id))byId[p.Id]=p;
-            foreach(var id in Recent){
+            for(int i=0;i<Items.Count;i++){var p=Items[i];if(!byId.ContainsKey(p.Id))byId[p.Id]=p;}
+            for(int i=0;i<Recent.Count;i++){
                 Entry p;
-                if(byId.TryGetValue(id,out p)&&(!hasFilter||p.MatchFilters(groups,tags))&&(keys.Length==0||p.MatchKeys(keys)))
+                if(byId.TryGetValue(Recent[i],out p)&&(!hasFilter||p.MatchFilters(groups,tags))&&(keys.Length==0||p.MatchKeys(keys)))
                     result.Add(p);
             }
             return result;
         }
-        foreach(var p in Items){
+        for(int i=0;i<Items.Count;i++){
+            var p=Items[i];
             if(tab==2&&!p.Fav||tab==4&&!p.Mine)continue;
             if(hasFilter&&!p.MatchFilters(groups,tags))continue;
             if(keys.Length>0&&!p.MatchKeys(keys))continue;
@@ -396,9 +423,11 @@ public class Library {
     }
     public int Merge(Library other) {
         int n=0;
-        foreach(string g in other.Groups) AddGroup(g);
-        var existing=new HashSet<EntryKey>(Items.Select(x=>new EntryKey(x)));
-        foreach(Entry p in other.Items) {
+        for(int i=0;i<other.Groups.Count;i++)AddGroup(other.Groups[i]);
+        var existing=new HashSet<EntryKey>();
+        for(int i=0;i<Items.Count;i++)existing.Add(new EntryKey(Items[i]));
+        for(int i=0;i<other.Items.Count;i++){
+            Entry p=other.Items[i];
             if(!existing.Add(new EntryKey(p)))continue;
             Entry e=p.Clone();e.Id=Guid.NewGuid().ToString("N");e.Mine=true;Items.Add(e);n++;
         }
@@ -407,20 +436,34 @@ public class Library {
     public static Library Read(string path) {
         Library db=ParseJson(File.ReadAllText(path,Encoding.UTF8));
         if(db==null||db.Version!=2||db.Items==null||db.Groups==null||db.Recent==null)throw new InvalidDataException("不是 Leitschm 词库。");
-        if(db.Groups.Any(g=>String.IsNullOrWhiteSpace(g)))throw new InvalidDataException("分组名称为空。");
-        db.Groups=db.Groups.Distinct().ToList();
+        var cleanGroups=new List<string>(db.Groups.Count);
+        var seenGroups=new HashSet<string>();
+        for(int i=0;i<db.Groups.Count;i++){
+            string g=db.Groups[i];
+            if(String.IsNullOrWhiteSpace(g))throw new InvalidDataException("分组名称为空。");
+            if(seenGroups.Add(g))cleanGroups.Add(g);
+        }
+        db.Groups=cleanGroups;
         var ids=new HashSet<string>();
-        foreach(var e in db.Items) {
+        for(int i=0;i<db.Items.Count;i++){
+            var e=db.Items[i];
             if(e==null||String.IsNullOrWhiteSpace(e.Title)||String.IsNullOrWhiteSpace(e.Id)||!ids.Add(e.Id)||String.IsNullOrWhiteSpace(e.Body)||String.IsNullOrWhiteSpace(e.Group))throw new InvalidDataException("提示词内容不完整或编号重复。");
             db.AddGroup(e.Group); e.Tags=e.Tags??"";e.Body=Entry.Lines(e.Body);
         }
         var recent=new List<string>();
         var seenRecent=new HashSet<string>();
-        foreach(var id in db.Recent)if(id!=null&&ids.Contains(id)&&seenRecent.Add(id)&&recent.Count<40)recent.Add(id);
+        for(int i=0;i<db.Recent.Count;i++){
+            string id=db.Recent[i];
+            if(id!=null&&ids.Contains(id)&&seenRecent.Add(id)&&recent.Count<40)recent.Add(id);
+        }
         db.Recent=recent;
         var pins=new List<string>();
         var seenPins=new HashSet<string>();
-        foreach(var x in db.Pins??StandardPins())if(x!=null&&x.Length>1&&seenPins.Add(x)&&pins.Count<10)pins.Add(x);
+        var srcPins=db.Pins??StandardPins();
+        for(int i=0;i<srcPins.Count;i++){
+            string x=srcPins[i];
+            if(x!=null&&x.Length>1&&seenPins.Add(x)&&pins.Count<10)pins.Add(x);
+        }
         db.Pins=pins;
         if(db.Hot<0||db.Hot>3)db.Hot=0;
         if(db.Joiner==null)db.Joiner="\r\n";
