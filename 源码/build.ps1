@@ -1,4 +1,4 @@
-param([switch]$Check)
+param([switch]$Check,[switch]$CheckSend)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $csc=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -41,7 +41,7 @@ try{
     try{$ds.Write($raw,0,$raw.Length)}finally{$ds.Dispose()}
 }finally{$fs.Dispose()}
 $options=@('/out:..\Leitschm.exe')
-if($Check){
+if($Check -or $CheckSend){
     New-Item -ItemType Directory -Path ..\check -Force | Out-Null
     $options=@('/define:CHECK','/out:..\check\test.exe')
 }
@@ -70,4 +70,14 @@ if($Check){
     $p=Start-Process -FilePath '..\check\test.exe' -WorkingDirectory '..\check' -ArgumentList '--test','.' -WindowStyle Hidden -Wait -PassThru
     Get-Content -LiteralPath ..\check\result.txt -Encoding UTF8
     if($p.ExitCode -ne 0){throw 'Tests failed'}
-}else{Get-Item ..\Leitschm.exe | Select-Object Name,Length}
+}
+if($CheckSend){
+    $p=Start-Process -FilePath '..\check\test.exe' -WorkingDirectory '..\check' -ArgumentList '--test-send','.' -PassThru
+    if(-not $p.WaitForExit(30000)){
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        throw 'Send E2E tests timed out'
+    }
+    Get-Content -LiteralPath ..\check\send-result.txt -Encoding UTF8
+    if($p.ExitCode -ne 0){throw 'Send E2E tests failed'}
+}
+if(-not $Check -and -not $CheckSend){Get-Item ..\Leitschm.exe | Select-Object Name,Length}

@@ -3,6 +3,10 @@ using System;
 using System.IO;
 using System.Drawing;
 using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Windows.Forms;
 using System.Collections.Generic;
 
@@ -57,6 +61,8 @@ public partial class Window {
             Check(!InsertNative(edit.Handle,"X")&&edit.Text=="前选中后","readonly edit");
             rich.Text="前后";rich.Select(1,0);
             Check(InsertNative(rich.Handle,"ABC中文")&&rich.Text=="前ABC中文后","rich edit at caret");
+            rich.ReadOnly=true;
+            Check(IsReadOnlyEdit(rich.Handle)&&!InsertNative(rich.Handle,"Z")&&rich.Text=="前ABC中文后","readonly rich edit");
         }
         var lctrl=KeyInput.Key(Keys.LControlKey);
         var lctrlUp=KeyInput.Key(Keys.LControlKey,true);
@@ -72,6 +78,21 @@ public partial class Window {
               clip.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing")&&
               clip.GetDataPresent("CanIncludeInClipboardHistory")&&
               clip.GetDataPresent("CanUploadToCloudClipboard"),"transient clipboard metadata");
+        using(var snap=new ClipboardSnapshot{
+            Text="纯文",
+            Html="Version:0.9\r\n<html><body><b>纯文</b></body></html>",
+            Rtf=@"{\rtf1\ansi test}",
+            Image=new Bitmap(4,4),
+            Png=new byte[]{137,80,78,71}
+        }){
+            var richClip=BuildTransientClipboardData(null,snap);
+            Check((string)richClip.GetData(DataFormats.UnicodeText)=="纯文"&&
+                  richClip.GetDataPresent(DataFormats.Html)&&
+                  richClip.GetDataPresent(DataFormats.Rtf)&&
+                  richClip.GetDataPresent(DataFormats.Bitmap)&&
+                  richClip.GetDataPresent(PngClipboardFormat,false),"snapshot clipboard formats");
+        }
+        using(var emptySnap=new ClipboardSnapshot{WasEmpty=true})Check(!emptySnap.Empty,"empty clipboard snapshot");
         System.Threading.Tasks.Task.Run(async ()=>{
             int writes=0,enters=0;
             Func<System.Threading.Tasks.Task<bool>> write=()=>{writes++;return System.Threading.Tasks.Task.FromResult(true);};
@@ -165,12 +186,26 @@ public partial class Window {
             f.ClearSelection();list.SelectedIndex=0;
             f.SetRowTag(p,2,"UI");
             Check(f.desc.Text.Contains("#UI")&&list.SelectedIndex==0,"row-only tag update");
-            // Multi-select delete removes picked items, drafts, and Recent ids together.
+            // Multi-select delete rollback on persistence failure.
             var extra1=new Entry{Id="del-1",Title="批量删1",Group="新分组",Body="内容1",Tags="UI",Mine=true};
             var extra2=new Entry{Id="del-2",Title="批量删2",Group="新分组",Body="内容2",Tags="UI",Mine=true};
             db.Items.Add(extra1);db.Items.Add(extra2);db.Touch("del-1");db.Touch("del-2");
             f.Reload(false,null);f.Toggle(extra1);f.preview.Text="草稿1";f.Toggle(extra2);
-            f.RemoveEntries(new List<Entry>(f.picked));
+            f.dirty=false;f.TestPersistHook=()=>false;
+            Check(!f.RemoveEntries(new List<Entry>(f.picked)),"multi delete persist fail");
+            Check(db.Items.Contains(extra1)&&db.Items.Contains(extra2)&&db.Recent.Contains("del-1")&&db.Recent.Contains("del-2"),"multi delete rollback data");
+            Check(f.picked.Count==2&&f.picked.Contains(extra1)&&f.drafts[extra1]=="草稿1"&&!f.dirty,"multi delete rollback ui and drafts");
+            Check(!f.CommitManage(()=>{db.RemoveGroup("新分组",true);db.ReplaceTag("UI","新标签");return true;}),"manage persist fail");
+            Check(db.Items.Contains(extra1)&&db.Groups.Contains("新分组")&&extra1.Group=="新分组"&&extra1.Tags=="UI"&&db.Recent.Contains("del-1")&&!f.dirty,"manage rollback data");
+            Check(f.picked.Contains(extra1)&&f.drafts[extra1]=="草稿1","manage rollback preserves references");
+            bool favBefore=extra1.Fav;
+            f.Favorite(extra1);
+            Check(extra1.Fav==favBefore&&!f.dirty,"favorite rollback");
+            f.SetRowTag(extra1,1,"不存在的新组");
+            Check(extra1.Group=="新分组"&&!db.Groups.Contains("不存在的新组")&&!f.dirty,"row tag rollback");
+            f.TestPersistHook=null;
+            // Multi-select delete succeeds once persistence works.
+            Check(f.RemoveEntries(new List<Entry>(f.picked)),"multi delete succeed");
             Check(!db.Items.Contains(extra1)&&!db.Items.Contains(extra2)&&!db.Recent.Contains("del-1")&&!db.Recent.Contains("del-2"),"multi delete data");
             Check(f.picked.Count==0&&!f.drafts.ContainsKey(extra1)&&!f.drafts.ContainsKey(extra2)&&f.drafts.ContainsKey(p)&&f.preview.ReadOnly,"multi delete ui");
             // Add enough rows to test scroll preservation on tag updates.
@@ -426,6 +461,423 @@ public partial class Window {
             File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  Ctrl+Alt+Q="+keyState);
             return 0;
         }catch(Exception ex){File.WriteAllText(log,ex.ToString());return 2;}
+    }
+
+    sealed class CustomPasteBox:Control {
+        public string Buffer { get; set; }
+        public int PasteCount { get; set; }
+        public int EnterCount { get; set; }
+        public Action OnPaste;
+        public CustomPasteBox(){
+            Buffer="";
+            SetStyle(ControlStyles.Selectable|ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint,true);
+            TabStop=true;BackColor=Color.White;
+        }
+        protected override bool IsInputKey(Keys keyData){
+            if((keyData&Keys.KeyCode)==Keys.Enter)return true;
+            return base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e){
+            if(e.Control&&!e.Shift&&!e.Alt&&e.KeyCode==Keys.V){
+                string text=Clipboard.ContainsText(TextDataFormat.UnicodeText)?Clipboard.GetText(TextDataFormat.UnicodeText):"";
+                Buffer+=text;
+                PasteCount++;
+                e.Handled=true;e.SuppressKeyPress=true;
+                Invalidate();
+                if(OnPaste!=null)OnPaste();
+                return;
+            }
+            if(!e.Control&&!e.Shift&&!e.Alt&&e.KeyCode==Keys.Enter){
+                EnterCount++;
+                e.Handled=true;e.SuppressKeyPress=true;
+                Invalidate();
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            e.Graphics.Clear(Focused?Color.Ivory:Color.White);
+            e.Graphics.DrawRectangle(Pens.Gray,0,0,Width-1,Height-1);
+            TextRenderer.DrawText(e.Graphics,Buffer,Font,ClientRectangle,Color.Black,TextFormatFlags.WordBreak);
+        }
+    }
+    static string B64(string s){return Convert.ToBase64String(Encoding.UTF8.GetBytes(s??""));}
+    static string UnB64(string s){return Encoding.UTF8.GetString(Convert.FromBase64String(s));}
+    static bool WaitUntil(Func<bool> cond,int timeoutMs){
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<timeoutMs){
+            Application.DoEvents();
+            if(cond())return true;
+            Thread.Sleep(10);
+        }
+        Application.DoEvents();
+        return cond();
+    }
+    static async Task<bool> WaitUntilAsync(Func<bool> cond,int timeoutMs){
+        var sw=Stopwatch.StartNew();
+        while(sw.ElapsedMilliseconds<timeoutMs){
+            if(cond())return true;
+            await Task.Delay(15);
+        }
+        return cond();
+    }
+    static int RunReceiver(){
+        var formA=new Form{Text="Leitschm-Receiver-A",StartPosition=FormStartPosition.Manual,Location=new Point(40,40),Size=new Size(340,260),ShowInTaskbar=true};
+        var nativeBox=new TextBox{Multiline=true,AcceptsReturn=true,Bounds=new Rectangle(8,8,300,56)};
+        var readOnlyBox=new TextBox{Multiline=true,ReadOnly=true,Text="只读原文",Bounds=new Rectangle(8,70,300,48)};
+        var customBox=new CustomPasteBox{Bounds=new Rectangle(8,124,300,80)};
+        formA.Controls.AddRange(new Control[]{nativeBox,readOnlyBox,customBox});
+        int nativeEnterA=0,readonlyPasteA=0,readonlyEnterA=0;
+        nativeBox.KeyDown+=(s,e)=>{if(!e.Control&&!e.Shift&&!e.Alt&&e.KeyCode==Keys.Enter)nativeEnterA++;};
+        readOnlyBox.KeyDown+=(s,e)=>{
+            if(e.Control&&e.KeyCode==Keys.V)readonlyPasteA++;
+            if(!e.Control&&!e.Shift&&!e.Alt&&e.KeyCode==Keys.Enter)readonlyEnterA++;
+        };
+
+        var formB=new Form{Text="Leitschm-Receiver-B",StartPosition=FormStartPosition.Manual,Location=new Point(400,40),Size=new Size(340,220),ShowInTaskbar=true};
+        var customBoxB=new CustomPasteBox{Bounds=new Rectangle(8,8,300,150)};
+        formB.Controls.Add(customBoxB);
+
+        Form popup=null;TextBox popupBox=null;
+        bool switchOnPaste=false,switchOnActivate=false;
+        var switchTimer=new System.Windows.Forms.Timer{Interval=35};
+        switchTimer.Tick+=(s,e)=>{
+            switchTimer.Stop();
+            SetForegroundWindow(formB.Handle);formB.Activate();customBoxB.Focus();
+        };
+        customBox.OnPaste=()=>{
+            if(switchOnPaste){switchOnPaste=false;switchTimer.Interval=40;switchTimer.Start();}
+        };
+        formA.Activated+=(s,e)=>{
+            if(switchOnActivate){switchOnActivate=false;switchTimer.Interval=25;switchTimer.Start();}
+        };
+
+        formA.Shown+=(s,e)=>{
+            formB.Show();
+            formA.Activate();customBox.Focus();
+            Console.Out.WriteLine("READY "+GetCurrentProcessId()+" "+formA.Handle.ToInt64()+" "+formB.Handle.ToInt64());
+            Console.Out.Flush();
+            var reader=new Thread(()=>{
+                string line;
+                while((line=Console.In.ReadLine())!=null){
+                    string cmd=line.Trim();
+                    if(cmd=="QUIT")break;
+                    string reply="ERR";
+                    try{
+                        formA.Invoke((Action)(()=>{
+                            var parts=cmd.Split(' ');
+                            if(parts[0]=="ALLOW"&&parts.Length==2){
+                                AllowSetForegroundWindow(UInt32.Parse(parts[1]));
+                                reply="OK";
+                            }else if(parts[0]=="CLEAR"){
+                                switchTimer.Stop();switchOnPaste=false;switchOnActivate=false;
+                                nativeBox.Clear();nativeEnterA=0;
+                                readOnlyBox.Text="只读原文";readonlyPasteA=0;readonlyEnterA=0;
+                                customBox.Buffer="";customBox.PasteCount=0;customBox.EnterCount=0;
+                                customBoxB.Buffer="";customBoxB.PasteCount=0;customBoxB.EnterCount=0;
+                                if(popupBox!=null)popupBox.Clear();
+                                reply="OK";
+                            }else if(parts[0]=="OPEN_POPUP"){
+                                if(popup==null){
+                                    popup=new Form{Text="Leitschm-Popup",StartPosition=FormStartPosition.Manual,Location=new Point(80,100),Size=new Size(260,120),ShowInTaskbar=false};
+                                    popupBox=new TextBox{Multiline=true,Bounds=new Rectangle(8,8,220,60)};
+                                    popup.Controls.Add(popupBox);
+                                    popup.Show(formA);
+                                }
+                                SetForegroundWindow(popup.Handle);popup.Activate();popupBox.Focus();
+                                reply="OK "+popup.Handle.ToInt64();
+                            }else if(parts[0]=="CLOSE_POPUP"){
+                                if(popup!=null){popup.Close();popup.Dispose();popup=null;popupBox=null;}
+                                reply="OK";
+                            }else if(parts[0]=="FOCUS"&&parts.Length==3){
+                                Form targetForm=parts[1]=="B"?formB:parts[1]=="P"?popup:formA;
+                                Control targetCtrl=parts[1]=="B"?(Control)customBoxB:parts[1]=="P"?(Control)popupBox:
+                                    parts[2]=="native"?(Control)nativeBox:parts[2]=="readonly"?(Control)readOnlyBox:(Control)customBox;
+                                SetForegroundWindow(targetForm.Handle);targetForm.Activate();targetCtrl.Focus();
+                                WaitUntil(()=>GetForegroundWindow()==targetForm.Handle,400);
+                                reply="OK "+GetForegroundWindow().ToInt64();
+                            }else if(parts[0]=="SWITCH_B_ON_PASTE"){
+                                switchOnPaste=true;reply="OK";
+                            }else if(parts[0]=="SWITCH_B_ON_ACTIVATE"){
+                                switchOnActivate=true;reply="OK";
+                            }else if(parts[0]=="STATE"){
+                                reply="STATE "+String.Join("|",new[]{
+                                    B64(nativeBox.Text),nativeEnterA.ToString(),
+                                    B64(readOnlyBox.Text),readonlyPasteA.ToString(),readonlyEnterA.ToString(),
+                                    B64(customBox.Buffer),customBox.PasteCount.ToString(),customBox.EnterCount.ToString(),
+                                    B64(customBoxB.Buffer),customBoxB.PasteCount.ToString(),customBoxB.EnterCount.ToString(),
+                                    B64(popupBox!=null?popupBox.Text:"")
+                                });
+                            }
+                        }));
+                    }catch(Exception ex){reply="ERR "+ex.Message;}
+                    Console.Out.WriteLine(reply);
+                    Console.Out.Flush();
+                }
+                try{
+                    if(!formA.IsDisposed)formA.BeginInvoke((Action)(()=>{
+                        switchTimer.Stop();switchTimer.Dispose();
+                        if(popup!=null){popup.Close();popup.Dispose();}
+                        if(!formB.IsDisposed)formB.Close();
+                        formA.Close();
+                    }));
+                }catch(Exception){}
+            }){IsBackground=true};
+            reader.Start();
+        };
+        Application.Run(formA);
+        return 0;
+    }
+    sealed class ReceiverState {
+        public string NativeA,ReadOnlyA,CustomA,CustomB,PopupA;
+        public int NativeEnterA,ReadOnlyPasteA,ReadOnlyEnterA,PasteA,EnterA,PasteB,EnterB;
+        public static ReceiverState Parse(string line){
+            Check(line!=null&&line.StartsWith("STATE "),"bad receiver state: "+line);
+            var p=line.Substring(6).Split('|');
+            Check(p.Length==12,"receiver state field count");
+            return new ReceiverState{
+                NativeA=UnB64(p[0]),NativeEnterA=Int32.Parse(p[1]),
+                ReadOnlyA=UnB64(p[2]),ReadOnlyPasteA=Int32.Parse(p[3]),ReadOnlyEnterA=Int32.Parse(p[4]),
+                CustomA=UnB64(p[5]),PasteA=Int32.Parse(p[6]),EnterA=Int32.Parse(p[7]),
+                CustomB=UnB64(p[8]),PasteB=Int32.Parse(p[9]),EnterB=Int32.Parse(p[10]),
+                PopupA=UnB64(p[11])
+            };
+        }
+    }
+    static int TestSendE2E(string dir){
+        Directory.CreateDirectory(dir);
+        string log=Path.Combine(dir,"send-result.txt");
+        ClipboardSnapshot userClip=CaptureClipboard();
+        Process proc=null;
+        try{
+            var psi=new ProcessStartInfo(Application.ExecutablePath,"--receiver"){
+                UseShellExecute=false,RedirectStandardInput=true,RedirectStandardOutput=true,CreateNoWindow=false
+            };
+            proc=Process.Start(psi);
+            string readyLine=proc.StandardOutput.ReadLine();
+            Check(readyLine!=null&&readyLine.StartsWith("READY "),"receiver start: "+readyLine);
+            var readyParts=readyLine.Split(' ');
+            uint recvPid=UInt32.Parse(readyParts[1]);
+            IntPtr hwndA=new IntPtr(Int64.Parse(readyParts[2]));
+            IntPtr hwndB=new IntPtr(Int64.Parse(readyParts[3]));
+
+            Func<string,string> rpc=cmd=>{
+                proc.StandardInput.WriteLine(cmd);
+                proc.StandardInput.Flush();
+                string ans=proc.StandardOutput.ReadLine();
+                Check(ans!=null&&!ans.StartsWith("ERR"),"receiver cmd "+cmd+" => "+ans);
+                return ans;
+            };
+            Func<string,string,Task> focusRecv=async (win,ctrl)=>{
+                AllowSetForegroundWindow(recvPid);
+                string ans=rpc("FOCUS "+win+" "+ctrl);
+                IntPtr expected=win=="B"?hwndB:hwndA;
+                if(win!="P")Check(await WaitUntilAsync(()=>GetForegroundWindow()==expected,1000),"focus receiver "+win+" "+ctrl+" fg="+GetForegroundWindow()+" ans="+ans);
+                await Task.Delay(40);
+            };
+
+            Exception runError=null;
+            using(var f=new Window(Library.Default(),true)){
+                f.StartPosition=FormStartPosition.Manual;
+                f.Location=new Point(40,340);
+                f.Size=new Size(U(390),U(430));
+                f.TopMost=true;
+                f.Shown+=async (sender,ev)=>{
+                    try{
+                        f.StartTargetTracking();
+                        await Task.Delay(30);
+
+                        const string sample="中文测试\r\nHello 😀\r\n第三行";
+                        Action<string> loadSample=txt=>{
+                            f.ClearSelection();
+                            f.quick.SelectItem(0,new MouseEventArgs(MouseButtons.Left,1,5,5,0));
+                            f.preview.Text=txt;
+                        };
+                        Func<Task> clickBackgroundSend=async ()=>{
+                            const int activate=(0x201<<16)|1,point=(10<<16)|12;
+                            Check(TestMessage(f.send.Handle,0x21,f.Handle.ToInt32(),activate)==(IntPtr)3,"background send MA_NOACTIVATE");
+                            TestMessage(f.send.Handle,0x201,1,point);
+                            TestMessage(f.send.Handle,0x202,0,point);
+                            Check(await WaitUntilAsync(()=>!f.sending,4000),"background send finished");
+                        };
+                        Func<Task> activateSender=async ()=>{
+                            rpc("ALLOW "+GetCurrentProcessId());
+                            SetForegroundWindow(f.Handle);f.Activate();
+                            Check(await WaitUntilAsync(()=>GetForegroundWindow()==f.Handle,1000),"activate sender");
+                        };
+
+                        // 1. Native TextBox direct insert (Chinese, English, emoji, multiline, AutoEnter=false).
+                        f.db.AutoEnter=false;
+                        loadSample(sample);
+                        rpc("CLEAR");await focusRecv("A","native");
+                        await clickBackgroundSend();
+                        var st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.NativeA==sample&&st.NativeEnterA==0&&f.status.Text=="已写入","1 native insert: text="+st.NativeA+" enter="+st.NativeEnterA+" status="+f.status.Text);
+
+                        // 2. Non-native custom control real Ctrl+V paste (AutoEnter=false).
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.CustomA==sample&&st.PasteA==1&&st.EnterA==0&&f.status.Text=="已粘贴",
+                            "2 custom paste: text="+st.CustomA+" paste="+st.PasteA+" enter="+st.EnterA+" status="+f.status.Text+" err="+f.TestLastSendError);
+
+                        // 3. Consecutive second click pastes again cleanly.
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.CustomA==sample+sample&&st.PasteA==2&&st.EnterA==0,"3 double send: paste="+st.PasteA);
+
+                        // 4. Search inside Leitschm (takes focus) then click Send restores Window A.
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await activateSender();
+                        f.search.Focus();
+                        f.search.Text=f.db.Items[0].Title.Substring(0,Math.Min(2,f.db.Items[0].Title.Length));
+                        await Task.Delay(20);
+                        Check(f.quick.Count>0,"4 search matched");
+                        loadSample(sample);
+                        f.send.PerformClick();
+                        Check(await WaitUntilAsync(()=>!f.sending,4000),"4 search send finished");
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.CustomA==sample&&st.PasteA==1&&st.EnterA==0&&GetForegroundWindow()==hwndA,
+                            "4 restore target after search: paste="+st.PasteA+" status="+f.status.Text+" err="+f.TestLastSendError);
+                        f.search.Clear();await Task.Delay(20);
+
+                        // 5. AutoEnter=true sends exactly one Enter after paste.
+                        f.db.AutoEnter=true;
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.CustomA==sample&&st.PasteA==1&&st.EnterA==1&&f.status.Text=="已按回车","5 auto enter: paste="+st.PasteA+" enter="+st.EnterA+" status="+f.status.Text);
+
+                        // 6. Read-only native TextBox blocks paste and Enter even when AutoEnter=true.
+                        rpc("CLEAR");await focusRecv("A","readonly");
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.ReadOnlyA=="只读原文"&&st.ReadOnlyPasteA==0&&st.ReadOnlyEnterA==0&&f.status.Text=="输入框只读",
+                            "6 readonly guard: text="+st.ReadOnlyA+" paste="+st.ReadOnlyPasteA+" enter="+st.ReadOnlyEnterA+" status="+f.status.Text);
+
+                        // 7. Same-PID two windows: switching to Window B during 200ms wait cancels Enter.
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        rpc("SWITCH_B_ON_PASTE");
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.CustomA==sample&&st.PasteA==1&&st.EnterA==0&&st.PasteB==0&&st.EnterB==0&&f.status.Text=="未按回车",
+                            "7 same-pid switch before enter: enterA="+st.EnterA+" pasteB="+st.PasteB+" enterB="+st.EnterB+" status="+f.status.Text);
+
+                        // 8. Same-PID two windows: stale target A while Window B is foreground must NOT send to B.
+                        rpc("CLEAR");await focusRecv("B","custom");
+                        f.target=new InputTarget(hwndA,recvPid);
+                        f.send.PerformClick();
+                        Check(await WaitUntilAsync(()=>!f.sending,2000),"8 stale same-pid finished");
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.PasteB==0&&st.EnterB==0&&f.status.Text=="先点输入框","8 same-pid stale target rejected: pasteB="+st.PasteB+" status="+f.status.Text);
+
+                        // 9. Same-PID two windows: switching to Window B during RestoreForeground cancels paste.
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await activateSender();
+                        f.target=new InputTarget(hwndA,recvPid);
+                        rpc("SWITCH_B_ON_ACTIVATE");
+                        f.send.PerformClick();
+                        Check(await WaitUntilAsync(()=>!f.sending,4000),"9 switch during restore finished");
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.PasteA==0&&st.EnterA==0&&st.PasteB==0&&st.EnterB==0,"9 switch to B during restore cancels paste: pasteA="+st.PasteA+" pasteB="+st.PasteB);
+
+                        // 10. Owned popup of Window A still succeeds via GetLastActivePopup.
+                        f.db.AutoEnter=false;
+                        rpc("CLEAR");
+                        AllowSetForegroundWindow(recvPid);
+                        string popAns=rpc("OPEN_POPUP");
+                        IntPtr hwndP=new IntPtr(Int64.Parse(popAns.Split(' ')[1]));
+                        Check(await WaitUntilAsync(()=>GetForegroundWindow()==hwndP,1000),"10 popup foreground");
+                        await activateSender();
+                        f.target=new InputTarget(hwndA,recvPid);
+                        f.send.PerformClick();
+                        Check(await WaitUntilAsync(()=>!f.sending,4000),"10 popup send finished");
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.PopupA==sample,"10 owned popup insert: text="+st.PopupA+" status="+f.status.Text+" err="+f.TestLastSendError);
+                        rpc("CLOSE_POPUP");
+
+                        // 11. Clipboard restoration: plain text, empty, HTML rich text, and Bitmap image.
+                        await WaitUntilAsync(()=>f.pendingRestore==null,1200);
+                        // 11a. Plain text
+                        Clipboard.SetText("保留原文123",TextDataFormat.UnicodeText);
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11a restore timer");
+                        Check(Clipboard.GetText(TextDataFormat.UnicodeText)=="保留原文123","11a plain text restored");
+
+                        // 11b. Empty clipboard
+                        ClearClipboard();
+                        Check(Clipboard.GetDataObject().GetFormats(false).Length==0,"11b cleared");
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11b restore timer");
+                        var afterEmpty=Clipboard.GetDataObject();
+                        Check(afterEmpty!=null&&afterEmpty.GetFormats(false).Length==0,"11b empty clipboard restored");
+
+                        // 11c. HTML rich text
+                        const string htmlData="Version:0.9\r\nStartHTML:00000097\r\nEndHTML:00000147\r\nStartFragment:00000111\r\nEndFragment:00000131\r\n<html><body><!--StartFragment--><b>富文本</b><!--EndFragment--></body></html>";
+                        var richObj=new DataObject();
+                        richObj.SetData(DataFormats.UnicodeText,true,"富文本");
+                        richObj.SetData(DataFormats.Html,false,htmlData);
+                        Clipboard.SetDataObject(richObj,true,5,30);
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11c restore timer");
+                        var afterRich=Clipboard.GetDataObject();
+                        Check(afterRich!=null&&(string)afterRich.GetData(DataFormats.UnicodeText)=="富文本"&&
+                              (string)afterRich.GetData(DataFormats.Html)==htmlData,"11c html rich text restored");
+
+                        // 11d. Bitmap image
+                        using(var bmp=new Bitmap(16,16)){
+                            bmp.SetPixel(2,2,Color.FromArgb(12,34,56));
+                            Clipboard.SetImage(bmp);
+                        }
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11d restore timer");
+                        Check(Clipboard.ContainsImage(),"11d image restored present");
+                        using(var got=Clipboard.GetImage() as Bitmap){
+                            Check(got!=null&&got.Width==16&&got.Height==16&&got.GetPixel(2,2).ToArgb()==Color.FromArgb(12,34,56).ToArgb(),
+                                "11d image pixel preserved");
+                        }
+
+                        // 12. Closing/flushing while clipboard restore is pending restores immediately.
+                        Clipboard.SetText("退出立即恢复",TextDataFormat.UnicodeText);
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(f.pendingRestore!=null,"12 pending restore armed");
+                        f.FlushPendingClipboardRestore();
+                        Check(f.pendingRestore==null&&Clipboard.GetText(TextDataFormat.UnicodeText)=="退出立即恢复","12 flush restores clipboard");
+                    }catch(Exception ex){
+                        runError=ex;
+                    }finally{
+                        f.Close();
+                    }
+                };
+                Application.Run(f);
+            }
+            if(runError!=null)throw runError;
+            proc.StandardInput.WriteLine("QUIT");
+            proc.StandardInput.Flush();
+            proc.WaitForExit(3000);
+            File.WriteAllText(log,"PASS  send-e2e  bits="+(IntPtr.Size*8)+"  scenarios=12");
+            return 0;
+        }catch(Exception ex){
+            File.WriteAllText(log,ex.ToString());
+            return 2;
+        }finally{
+            try{
+                if(proc!=null&&!proc.HasExited){proc.Kill();proc.WaitForExit(1000);}
+                if(proc!=null)proc.Dispose();
+            }catch(Exception){}
+            if(userClip!=null){
+                try{
+                    if(userClip.WasEmpty)ClearClipboard();
+                    else if(!userClip.Empty)Clipboard.SetDataObject(BuildTransientClipboardData(null,userClip),true,3,30);
+                }catch(Exception){}
+                userClip.Dispose();
+            }
+        }
     }
 }
 }

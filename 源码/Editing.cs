@@ -86,9 +86,9 @@ public partial class Window {
         if(shown==null||!changed)return;
         string text=preview.Text;
         if(String.IsNullOrWhiteSpace(text)){Say("正文不能为空");preview.Focus();return;}
-        var p=shown;bool mine=p.Mine;
+        var p=shown;bool mine=p.Mine,wasDirty=dirty;
         p.Body=text;p.Mine=true;
-        if(!Persist()){p.Body=original;p.Mine=mine;return;}
+        if(!Persist()){p.Body=original;p.Mine=mine;dirty=wasDirty;return;}
         original=text;changed=false;
         UpdateActions();
         if(search.TextLength>0||view==4&&!mine)RefreshList(Current);
@@ -106,14 +106,21 @@ public partial class Window {
         using(var d=new Editor(input,db.Groups,AllTags)){
             if(OpenDialog(d)!=DialogResult.OK)return;
             var v=d.Value;int i=db.Items.IndexOf(p);
-            if(i>=0){ForgetDraft(p);db.Items[i]=v;}else db.Items.Insert(0,v);
+            bool wasDirty=dirty,newGroup=!db.Groups.Contains(v.Group);
+            if(i>=0)db.Items[i]=v;else db.Items.Insert(0,v);
             db.AddGroup(v.Group);
+            if(!Persist()){
+                if(i>=0)db.Items[i]=p;else db.Items.RemoveAt(0);
+                if(newGroup)db.Groups.Remove(v.Group);
+                dirty=wasDirty;
+                return;
+            }
+            if(i>=0)ForgetDraft(p);
             int j=picked.IndexOf(p);if(j>=0)picked[j]=v;
             if(combo)picked.Clear();
             if(i<0||!Results().Contains(v)){ResetFilters(false);Reload(false,v);}
             else Reload(true,v);
             if(j>=0)SelectionChanged(true);
-            Persist();
         }
     }
     bool PruneDeletedEntries(){
@@ -139,12 +146,22 @@ public partial class Window {
     bool RemoveEntries(IEnumerable<Entry> targets){
         var set=new HashSet<Entry>(targets);
         if(set.Count==0)return false;
-        foreach(var p in set){ForgetDraft(p);db.Recent.Remove(p.Id);}
+        bool wasDirty=dirty;
+        var oldItems=new List<Entry>(db.Items);
+        var oldRecent=new List<string>(db.Recent);
+        foreach(var p in set)db.Recent.Remove(p.Id);
         db.Items.RemoveAll(set.Contains);
+        if(!Persist()){
+            db.Items=oldItems;
+            db.Recent=oldRecent;
+            dirty=wasDirty;
+            return false;
+        }
+        foreach(var p in set)ForgetDraft(p);
         bool removed=picked.RemoveAll(set.Contains)>0;
         Reload(true,null);
         if(removed)SelectionChanged(true);
-        return Persist();
+        return true;
     }
 }
 }

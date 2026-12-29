@@ -281,25 +281,48 @@ public partial class Window:Classic {
         if(view==0)quick.InvalidateItem(p);else list.Invalidate();
     }
     void Favorite(Entry p){
-        if(p==null)return;p.Fav=!p.Fav;UpdateStar();
+        if(p==null)return;
+        bool wasDirty=dirty;
+        p.Fav=!p.Fav;
+        if(!Persist()){p.Fav=!p.Fav;dirty=wasDirty;return;}
+        UpdateStar();
         if(view==2)RefreshList(null);
         else if(list.Visible){
             int index=list.Items.IndexOf(p);
             if(index>=0)list.Invalidate(list.GetItemRectangle(index));
         }
-        Persist();
+    }
+    struct EntryMeta {
+        public readonly Entry Entry;
+        public readonly string Group,Tags;
+        public EntryMeta(Entry entry){Entry=entry;Group=entry.Group;Tags=entry.Tags;}
+    }
+    bool CommitManage(Func<bool> mutate){
+        bool wasDirty=dirty;
+        var oldItems=new List<Entry>(db.Items);
+        var oldMeta=db.Items.Select(x=>new EntryMeta(x)).ToList();
+        var oldGroups=new List<string>(db.Groups);
+        var oldRecent=new List<string>(db.Recent);
+        var oldPins=new List<string>(db.Pins);
+        if(!mutate())return false;
+        if(!Persist()){
+            db.Items=oldItems;
+            for(int i=0;i<oldMeta.Count;i++){oldMeta[i].Entry.Group=oldMeta[i].Group;oldMeta[i].Entry.Tags=oldMeta[i].Tags;}
+            db.Groups=oldGroups;
+            db.Recent=oldRecent;
+            db.Pins=oldPins;
+            dirty=wasDirty;
+            return false;
+        }
+        bool pruned=PruneDeletedEntries();
+        Reload(false,Current);
+        if(pruned)SelectionChanged(true);
+        else NormalStatus();
+        return true;
     }
     void Manage(){
-        using(var d=new GroupsDialog(db)){
-            OpenDialog(d);
-            if(d.Changed){
-                bool pruned=PruneDeletedEntries();
-                Reload(false,Current);
-                if(pruned)SelectionChanged(true);
-                else NormalStatus();
-                Persist();
-            }
-        }
+        using(var d=new GroupsDialog(db))
+            CommitManage(()=>{OpenDialog(d);return d.Changed;});
     }
     void CopyText(Entry one=null){
         string s=one==null?preview.Text:BodyOf(one);
@@ -346,7 +369,7 @@ public partial class Window:Classic {
         return base.ProcessCmdKey(ref m,key);
     }
     protected override void Dispose(bool disposing){
-        if(disposing){closing=true;StopTargetTracking();Watch();tips.Dispose();notice.Dispose();delay.Dispose();fallback.Dispose();}
+        if(disposing){closing=true;ClearPendingClipboardRestore();StopTargetTracking();Watch();tips.Dispose();notice.Dispose();delay.Dispose();fallback.Dispose();}
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e){

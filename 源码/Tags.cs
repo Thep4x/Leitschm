@@ -76,7 +76,10 @@ public partial class Window {
     void EditPins(){
         using(var d=new PinDialog(Choices(),db.Pins)){
             if(OpenDialog(d)!=DialogResult.OK)return;
-            db.Pins=d.Result;RebuildStrip();Persist();
+            bool wasDirty=dirty;var oldPins=db.Pins;
+            db.Pins=d.Result;
+            if(!Persist()){db.Pins=oldPins;dirty=wasDirty;return;}
+            RebuildStrip();
         }
     }
     void RebuildStrip(){

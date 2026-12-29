@@ -124,12 +124,13 @@ public partial class Window {
         bool first=column==1;
         if(!db.Items.Contains(p)||value==(first?p.Group:p.Tags))return;
         string group=p.Group,tagsBefore=p.Tags;
-        bool mine=p.Mine,newGroup=first&&!db.Groups.Contains(value);
+        bool mine=p.Mine,wasDirty=dirty,newGroup=first&&!db.Groups.Contains(value);
         if(first){p.Group=value;db.AddGroup(value);}else p.Tags=value;
         p.Mine=true;
         if(!Persist()){
             p.Group=group;p.Tags=tagsBefore;p.Mine=mine;
             if(newGroup)db.Groups.Remove(value);
+            dirty=wasDirty;
             return;
         }
         bool rebuild=newGroup||(!first&&!tags.Items.Cast<string>().Skip(2).SequenceEqual(AllTags));

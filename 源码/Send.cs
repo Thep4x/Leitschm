@@ -149,20 +149,44 @@ public partial class Window {
             return Window!=IntPtr.Zero&&IsWindow(Window)&&IsWindowVisible(Window)&&!IsIconic(Window)&&
                    GetWindowThreadProcessId(Window,out pid)!=0&&pid==Pid&&pid!=GetCurrentProcessId();
         }
-        public bool IsForeground(){
-            if(!Valid())return false;
+        public IntPtr ActiveCandidate(){
+            IntPtr popup=GetLastActivePopup(Window);
+            if(popup!=IntPtr.Zero&&IsWindow(popup)&&IsWindowVisible(popup)&&IsWindowEnabled(popup))
+                return popup;
+            return Window;
+        }
+        public IntPtr MatchingForeground(){
+            if(!Valid())return IntPtr.Zero;
             IntPtr front=GetForegroundWindow();
-            if(front==IntPtr.Zero)return false;
-            if(front==Window)return true;
-            uint pid;
-            return GetWindowThreadProcessId(front,out pid)!=0&&pid==Pid;
+            if(front==IntPtr.Zero)return IntPtr.Zero;
+            if(front==Window)return front;
+            IntPtr popup=GetLastActivePopup(Window);
+            if(popup!=IntPtr.Zero&&front==popup&&IsWindowVisible(popup))return front;
+            return IntPtr.Zero;
+        }
+        public bool IsForeground(){
+            return MatchingForeground()!=IntPtr.Zero;
         }
     }
 
-    sealed class ClipboardSnapshot {
+    sealed class ClipboardSnapshot:IDisposable {
+        public bool WasEmpty;
         public string Text;
+        public string Html;
+        public string Rtf;
         public string[] Files;
-        public bool Empty { get { return Text==null&&Files==null; } }
+        public byte[] DropEffect;
+        public Bitmap Image;
+        public byte[] Png;
+        public bool Empty {
+            get{
+                return !WasEmpty&&Text==null&&Html==null&&Rtf==null&&
+                       (Files==null||Files.Length==0)&&Image==null&&Png==null;
+            }
+        }
+        public void Dispose(){
+            if(Image!=null){Image.Dispose();Image=null;}
+        }
     }
 
     static readonly Keys[] NoModifiers=new Keys[0];
@@ -251,33 +275,39 @@ public partial class Window {
         target=new InputTarget(root,pid);
     }
 
-    async Task<bool> RestoreForeground(InputTarget to){
-        if(to==null||!to.Valid())return false;
-        if(to.IsForeground())return true;
+    static bool WindowActive(IntPtr hwnd,uint expectedPid){
+        uint pid;
+        return hwnd!=IntPtr.Zero&&GetForegroundWindow()==hwnd&&IsWindow(hwnd)&&IsWindowVisible(hwnd)&&
+               !IsIconic(hwnd)&&GetWindowThreadProcessId(hwnd,out pid)!=0&&pid==expectedPid&&pid!=GetCurrentProcessId();
+    }
+    async Task<IntPtr> RestoreForeground(InputTarget to){
+        if(to==null||!to.Valid())return IntPtr.Zero;
+        IntPtr matched=to.MatchingForeground();
+        if(matched!=IntPtr.Zero)return matched;
         IntPtr front=GetForegroundWindow();
         if(front!=IntPtr.Zero&&front!=Handle){
             uint frontPid;
             bool own=GetWindowThreadProcessId(front,out frontPid)!=0&&frontPid==GetCurrentProcessId();
-            if(!own&&!IgnoredTargetClass(ClassNameOf(front)))return false;
+            if(!own&&!IgnoredTargetClass(ClassNameOf(front)))return IntPtr.Zero;
         }
-        IntPtr activate=GetLastActivePopup(to.Window);
-        if(activate==IntPtr.Zero||!IsWindowVisible(activate)||!IsWindowEnabled(activate))activate=to.Window;
+        IntPtr activate=to.ActiveCandidate();
         AllowSetForegroundWindow(to.Pid);
         SetForegroundWindow(activate);
         for(int i=0;i<20;i++){
             await Task.Delay(20);
-            if(closing||!Visible)return false;
-            if(to.IsForeground()){
+            if(closing||!Visible)return IntPtr.Zero;
+            IntPtr active=to.MatchingForeground();
+            if(active!=IntPtr.Zero){
                 // Allow Chromium/Electron/WebView2/XAML renderers to settle internal caret focus.
                 await Task.Delay(70);
-                return !closing&&Visible&&to.IsForeground();
+                return !closing&&Visible&&GetForegroundWindow()==active?active:IntPtr.Zero;
             }
             if(i==5&&GetForegroundWindow()==Handle){
                 AllowSetForegroundWindow(to.Pid);
                 SetForegroundWindow(activate);
             }
         }
-        return false;
+        return IntPtr.Zero;
     }
 
     static bool ModifiersDown(){
@@ -362,12 +392,16 @@ public partial class Window {
         const int GWL_STYLE=-16,ES_READONLY=0x800;
         return (GetWindowStyle(h,GWL_STYLE)&ES_READONLY)!=0;
     }
-    static IntPtr FocusedNativeEdit(IntPtr targetWindow){
+    enum NativeEditKind { None, Writable, ReadOnly }
+    static NativeEditKind InspectNativeEdit(IntPtr targetWindow,out IntPtr focus){
+        focus=IntPtr.Zero;
         var info=new GuiThreadInfo{size=Marshal.SizeOf(typeof(GuiThreadInfo))};
-        if(!GetGUIThreadInfo(0,ref info)||info.focus==IntPtr.Zero)return IntPtr.Zero;
-        if(NormalizeTarget(info.focus)!=targetWindow)return IntPtr.Zero;
-        if(!NativeEditor(info.focus)||IsReadOnlyEdit(info.focus))return IntPtr.Zero;
-        return info.focus;
+        if(!GetGUIThreadInfo(0,ref info)||info.focus==IntPtr.Zero)return NativeEditKind.None;
+        if(NormalizeTarget(info.focus)!=targetWindow)return NativeEditKind.None;
+        if(!NativeEditor(info.focus))return NativeEditKind.None;
+        if(IsReadOnlyEdit(info.focus))return NativeEditKind.ReadOnly;
+        focus=info.focus;
+        return NativeEditKind.Writable;
     }
     static bool InsertNative(IntPtr focus,string text){
         const uint EM_REPLACESEL=0xC2,SMTO_ABORTIFHUNG=2,SMTO_ERRORONEXIT=0x20;
@@ -441,10 +475,53 @@ public partial class Window {
         return SendChord(NoModifiers,Keys.Enter,false,stillValid);
     }
 
-    static DataObject BuildTransientClipboardData(string text,string[] files){
+    const string PreferredDropEffectFormat="Preferred DropEffect";
+    const string PngClipboardFormat="PNG";
+    const int MaxSnapshotImagePixels=16000000;
+    const int MaxSnapshotPngBytes=16*1024*1024;
+
+    static byte[] ReadClipboardBytes(IDataObject data,string format,int maxBytes){
+        if(!data.GetDataPresent(format,false))return null;
+        var stream=data.GetData(format,false) as MemoryStream;
+        if(stream!=null){
+            if(stream.Length<=0||stream.Length>maxBytes)return null;
+            return stream.ToArray();
+        }
+        var raw=data.GetData(format,false) as byte[];
+        if(raw!=null&&raw.Length>0&&raw.Length<=maxBytes)return (byte[])raw.Clone();
+        return null;
+    }
+    static bool SafeClipboardMeta(string f){
+        return f=="DataObjectAttributes"||f=="DataObjectAttributesRequiringElevation"||
+               f=="Clipboard Viewer Ignore"||f=="Chromium internal source URL"||
+               Array.IndexOf(TransientClipboardFormats,f)>=0;
+    }
+    static bool SafeTextFormat(string f){
+        return f==DataFormats.UnicodeText||f==DataFormats.Text||f==DataFormats.OemText||
+               f=="System.String"||f=="Locale"||f==DataFormats.Html||f==DataFormats.Rtf||
+               f=="text/html"||SafeClipboardMeta(f);
+    }
+    static bool SafeImageFormat(string f){
+        return f==DataFormats.Bitmap||f=="System.Drawing.Bitmap"||f==DataFormats.Dib||
+               f=="Format17"||f==PngClipboardFormat||f=="image/png"||f=="JFIF"||
+               f==DataFormats.Html||SafeClipboardMeta(f);
+    }
+    static DataObject BuildTransientClipboardData(string text,ClipboardSnapshot snapshot){
         var data=new DataObject();
-        if(text!=null)data.SetData(DataFormats.UnicodeText,true,text);
-        if(files!=null&&files.Length>0)data.SetData(DataFormats.FileDrop,true,files);
+        if(text!=null){
+            data.SetData(DataFormats.UnicodeText,true,text);
+        }else if(snapshot!=null){
+            if(snapshot.Text!=null)data.SetData(DataFormats.UnicodeText,true,snapshot.Text);
+            if(snapshot.Html!=null)data.SetData(DataFormats.Html,false,snapshot.Html);
+            if(snapshot.Rtf!=null)data.SetData(DataFormats.Rtf,false,snapshot.Rtf);
+            if(snapshot.Files!=null&&snapshot.Files.Length>0){
+                data.SetData(DataFormats.FileDrop,true,snapshot.Files);
+                if(snapshot.DropEffect!=null)
+                    data.SetData(PreferredDropEffectFormat,false,new MemoryStream(snapshot.DropEffect));
+            }
+            if(snapshot.Image!=null)data.SetData(DataFormats.Bitmap,true,snapshot.Image);
+            if(snapshot.Png!=null)data.SetData(PngClipboardFormat,false,new MemoryStream(snapshot.Png));
+        }
         // Keep temporary paste/restore writes out of Windows Clipboard History and Cloud Clipboard.
         for(int i=0;i<TransientClipboardFormats.Length;i++)
             data.SetData(TransientClipboardFormats[i],new MemoryStream(new byte[]{0,0,0,0}));
@@ -454,44 +531,99 @@ public partial class Window {
         try{
             var data=Clipboard.GetDataObject();
             if(data==null)return null;
+            string[] formats=data.GetFormats(false);
+            if(formats==null||formats.Length==0)return new ClipboardSnapshot{WasEmpty=true};
             if(data.GetDataPresent(DataFormats.FileDrop)){
                 var files=data.GetData(DataFormats.FileDrop) as string[];
-                if(files!=null&&files.Length>0)return new ClipboardSnapshot{Files=(string[])files.Clone()};
+                if(files!=null&&files.Length>0)
+                    return new ClipboardSnapshot{
+                        Files=(string[])files.Clone(),
+                        DropEffect=ReadClipboardBytes(data,PreferredDropEffectFormat,16)
+                    };
+            }
+            if(data.GetDataPresent(DataFormats.Bitmap)||data.GetDataPresent(PngClipboardFormat,false)){
+                bool safeImg=true;
+                for(int i=0;i<formats.Length;i++){
+                    if(!SafeImageFormat(formats[i])){safeImg=false;break;}
+                }
+                if(safeImg){
+                    byte[] png=ReadClipboardBytes(data,PngClipboardFormat,MaxSnapshotPngBytes);
+                    Bitmap copy=null;
+                    if(data.GetDataPresent(DataFormats.Bitmap)){
+                        var img=data.GetData(DataFormats.Bitmap) as Image;
+                        if(img!=null){
+                            try{
+                                if((long)img.Width*img.Height<=MaxSnapshotImagePixels)
+                                    copy=new Bitmap(img);
+                            }finally{img.Dispose();}
+                        }
+                    }
+                    if(copy!=null||png!=null)return new ClipboardSnapshot{Image=copy,Png=png};
+                }
             }
             if(data.GetDataPresent(DataFormats.UnicodeText)){
                 // Skip snapshot if clipboard holds rich OLE objects (e.g. Excel ranges) to avoid delayed-render stalls.
-                string[] formats=data.GetFormats(false);
                 bool plain=true;
                 for(int i=0;i<formats.Length;i++){
-                    string f=formats[i];
-                    if(f==DataFormats.UnicodeText||f==DataFormats.Text||f==DataFormats.OemText||
-                       f=="System.String"||f=="Locale"||f==DataFormats.Html||f==DataFormats.Rtf||
-                       Array.IndexOf(TransientClipboardFormats,f)>=0)continue;
-                    plain=false;break;
+                    if(!SafeTextFormat(formats[i])){plain=false;break;}
                 }
                 if(plain){
                     var text=data.GetData(DataFormats.UnicodeText) as string;
-                    if(text!=null)return new ClipboardSnapshot{Text=text};
+                    if(text!=null){
+                        string html=data.GetDataPresent(DataFormats.Html,false)?data.GetData(DataFormats.Html,false) as string:null;
+                        string rtf=data.GetDataPresent(DataFormats.Rtf,false)?data.GetData(DataFormats.Rtf,false) as string:null;
+                        return new ClipboardSnapshot{Text=text,Html=html,Rtf=rtf};
+                    }
                 }
             }
         }catch(Exception){}
         return null;
     }
+    static void ClearClipboard(){
+        for(int i=0;i<3;i++){
+            try{Clipboard.Clear();return;}
+            catch(ExternalException){if(i<2)System.Threading.Thread.Sleep(30);}
+        }
+    }
     static void RestoreClipboardIfUnchanged(ClipboardSnapshot snapshot,uint expectedSeq){
         if(snapshot==null||snapshot.Empty||GetClipboardSequenceNumber()!=expectedSeq)return;
         try{
-            Clipboard.SetDataObject(BuildTransientClipboardData(snapshot.Text,snapshot.Files),true,3,30);
+            if(snapshot.WasEmpty)ClearClipboard();
+            else Clipboard.SetDataObject(BuildTransientClipboardData(null,snapshot),true,3,30);
         }catch(Exception){}
     }
+    void ClearPendingClipboardRestore(){
+        restoreToken++;
+        if(pendingRestore!=null){pendingRestore.Dispose();pendingRestore=null;}
+        pendingRestoreSeq=0;
+    }
+    void FlushPendingClipboardRestore(){
+        restoreToken++;
+        var snapshot=pendingRestore;
+        uint expectedSeq=pendingRestoreSeq;
+        pendingRestore=null;pendingRestoreSeq=0;
+        if(snapshot!=null){
+            try{RestoreClipboardIfUnchanged(snapshot,expectedSeq);}
+            finally{snapshot.Dispose();}
+        }
+    }
     async void ScheduleClipboardRestore(ClipboardSnapshot snapshot,uint expectedSeq){
-        if(snapshot==null||snapshot.Empty)return;
-        int token=++restoreToken;
+        if(snapshot==null||snapshot.Empty){
+            if(snapshot!=null)snapshot.Dispose();
+            return;
+        }
+        ClearPendingClipboardRestore();
+        int token=restoreToken;
         pendingRestore=snapshot;
         pendingRestoreSeq=expectedSeq;
         await Task.Delay(350);
-        if(token!=restoreToken||closing||IsDisposed)return;
-        RestoreClipboardIfUnchanged(snapshot,expectedSeq);
-        if(token==restoreToken){pendingRestore=null;pendingRestoreSeq=0;}
+        if(token!=restoreToken)return;
+        var current=pendingRestore;
+        pendingRestore=null;pendingRestoreSeq=0;
+        if(current==null)return;
+        try{
+            if(!IsDisposed)RestoreClipboardIfUnchanged(current,expectedSeq);
+        }finally{current.Dispose();}
     }
 
     enum SendResult { Failed, Inserted, Stopped, Entered }
@@ -502,37 +634,51 @@ public partial class Window {
         return await enter()?SendResult.Entered:SendResult.Stopped;
     }
 
+#if CHECK
+    internal Exception TestLastSendError;
+#endif
     async void SendText(){
         if(sending||closing||!Visible)return;
         string text=preview.Text;
         if(String.IsNullOrWhiteSpace(text))return;
         var to=target;
         sending=true;
+#if CHECK
+        TestLastSendError=null;
+#endif
+        ClipboardSnapshot snapshot=null;
+        uint seq=0;
+        bool keepClipboard=false;
         try{
-            if(!await RestoreForeground(to)){if(!closing)Say("先点输入框");return;}
+            IntPtr activeWindow=await RestoreForeground(to);
+            if(activeWindow==IntPtr.Zero){if(!closing)Say("先点输入框");return;}
+            uint activePid=to.Pid;
+            uint resolvedPid;
+            if(GetWindowThreadProcessId(activeWindow,out resolvedPid)!=0&&resolvedPid!=0)activePid=resolvedPid;
             bool blocked;string appName;
-            InspectProcess(to.Pid,out blocked,out appName);
+            InspectProcess(activePid,out blocked,out appName);
             if(blocked){Say("高权限窗口请复制");return;}
             bool autoEnter=db.AutoEnter&&!Terminal(appName);
             for(int i=0;i<16&&ModifiersDown();i++)await Task.Delay(25);
             Func<bool> windowAlive=()=>!closing&&Visible&&text==preview.Text&&
-                                       GetForegroundWindow()!=Handle&&to.IsForeground();
+                                       activeWindow!=Handle&&WindowActive(activeWindow,activePid);
             Func<bool> ready=()=>windowAlive()&&!ModifiersDown();
             if(closing||!Visible)return;
             if(!ready()){Say("焦点或按键已变");return;}
 
-            IntPtr nativeFocus=FocusedNativeEdit(to.Window);
-            bool native=nativeFocus!=IntPtr.Zero;
-            uint seq=0;
-            ClipboardSnapshot snapshot=null;
+            IntPtr nativeFocus;
+            var editKind=InspectNativeEdit(activeWindow,out nativeFocus);
+            if(editKind==NativeEditKind.ReadOnly){Say("输入框只读");return;}
+            bool native=editKind==NativeEditKind.Writable;
             if(!native){
                 if(pendingRestore!=null&&GetClipboardSequenceNumber()==pendingRestoreSeq){
                     snapshot=pendingRestore;
+                    pendingRestore=null;pendingRestoreSeq=0;
+                    restoreToken++;
                 }else{
+                    ClearPendingClipboardRestore();
                     snapshot=CaptureClipboard();
                 }
-                restoreToken++;
-                pendingRestore=null;pendingRestoreSeq=0;
                 try{
                     Clipboard.SetDataObject(BuildTransientClipboardData(Entry.Lines(text),null),true,5,40);
                 }catch(ExternalException){Say("剪贴板忙");return;}
@@ -540,7 +686,6 @@ public partial class Window {
                 await Task.Delay(35);
                 if(closing||!Visible)return;
                 if(!ready()||seq!=GetClipboardSequenceNumber()){
-                    RestoreClipboardIfUnchanged(snapshot,seq);
                     Say("焦点或按键已变");return;
                 }
             }
@@ -550,18 +695,36 @@ public partial class Window {
                 ()=>native?Task.FromResult(ready()&&InsertNative(nativeFocus,text)):SendPaste(PasteModeFor(appName),pasteSafe),
                 ()=>db.AutoEnter?SendEnter(ready):Task.FromResult(false));
             if(result==SendResult.Failed){
-                if(!closing&&Visible)Say(!native&&seq==GetClipboardSequenceNumber()?"请手动粘贴":"写入失败，请复制");
+                if(!closing&&Visible){
+                    bool manualPaste=!native&&seq==GetClipboardSequenceNumber();
+                    if(manualPaste)keepClipboard=true;
+                    Say(manualPaste?"请手动粘贴":"写入失败，请复制");
+                }
                 return;
             }
-            if(!native)ScheduleClipboardRestore(snapshot,seq);
+            if(!native&&snapshot!=null&&!closing&&!IsDisposed){
+                var handoff=snapshot;snapshot=null;
+                ScheduleClipboardRestore(handoff,seq);
+            }
             if(closing||!Visible)return;
             RecordUse(null);
             if(result==SendResult.Stopped){Say("未按回车");return;}
-            Say(result==SendResult.Entered?"已按回车":"已写入");
+            Say(result==SendResult.Entered?"已按回车":native?"已写入":"已粘贴");
             if(db.AfterCopy&&!db.Pin)Collapse();
+#if CHECK
+        }catch(Exception ex){
+            TestLastSendError=ex;
+#else
         }catch(Exception){
+#endif
             if(!closing&&!IsDisposed)Say("操作未完成");
-        }finally{sending=false;}
+        }finally{
+            if(snapshot!=null){
+                if(seq!=0&&!keepClipboard)RestoreClipboardIfUnchanged(snapshot,seq);
+                snapshot.Dispose();
+            }
+            sending=false;
+        }
     }
 }
 }

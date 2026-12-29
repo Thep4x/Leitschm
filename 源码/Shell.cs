@@ -74,6 +74,7 @@ public partial class Window {
             bool userClose=e.CloseReason==CloseReason.UserClosing;
             if(!closing&&userClose){e.Cancel=true;Hide();return;}
             closing=true;
+            FlushPendingClipboardRestore();
             if(dirty&&!Persist(!userClose)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
             StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
             if(tray!=null){tray.Visible=false;if(tray.ContextMenu!=null)tray.ContextMenu.Dispose();tray.Dispose();tray=null;}
@@ -87,8 +88,17 @@ public partial class Window {
         ScheduleSave();
     }
     void ScheduleSave(){dirty=true;delay.Stop();delay.Start();}
+#if CHECK
+    internal Func<bool> TestPersistHook;
+#endif
     bool Persist(bool quiet=false){
         delay.Stop();dirty=true;
+#if CHECK
+        if(TestPersistHook!=null){
+            if(TestPersistHook()){dirty=false;return true;}
+            return false;
+        }
+#endif
         try{db.Save(DataFile,true);dirty=false;return true;}
         catch(Exception ex){if(!quiet)Warn("词库未保存，请检查程序目录的写入权限。\r\n"+ex.Message);return false;}
     }
@@ -206,7 +216,12 @@ public partial class Window {
                         if(String.Equals(d.FileName,DataFile,StringComparison.OrdinalIgnoreCase)){Warn("请另选一个备份文件名。");return;}
                         db.Save(d.FileName,false);Say("已导出");
                     }else{
-                        int n=db.Merge(Library.Read(d.FileName));Reload(false,null);if(Persist())Say("已导入 "+n+" 条");
+                        bool wasDirty=dirty;
+                        var oldItems=new List<Entry>(db.Items);
+                        var oldGroups=new List<string>(db.Groups);
+                        int n=db.Merge(Library.Read(d.FileName));
+                        if(!Persist()){db.Items=oldItems;db.Groups=oldGroups;dirty=wasDirty;return;}
+                        Reload(false,null);Say("已导入 "+n+" 条");
                     }
                 }catch(Exception ex){Warn(ex.Message);}
             }
@@ -216,6 +231,8 @@ public partial class Window {
         Init();
 #if CHECK
         if(args.Length==2&&args[0]=="--test")return Test(args[1]);
+        if(args.Length==2&&args[0]=="--test-send")return TestSendE2E(args[1]);
+        if(args.Length==1&&args[0]=="--receiver")return RunReceiver();
 #endif
         bool created;
         using(var single=new Mutex(true,InstanceName(),out created)){
