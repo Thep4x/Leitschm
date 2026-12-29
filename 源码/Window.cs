@@ -47,7 +47,9 @@ public partial class Window:Classic {
     Entry StarTarget {get{return shown??Current;}}
     bool starLit;
     string Group {get{return groups.SelectedIndex>0?(string)groups.SelectedItem:null;}}
+#if CHECK
     string SelectedTag {get{return tags.SelectedIndex>0?(string)tags.SelectedItem:null;}}
+#endif
     string[] allTags;
     string[] AllTags {get{return allTags??(allTags=db.AllTags());}}
     void InvalidateTags(){allTags=null;}
@@ -290,6 +292,11 @@ public partial class Window:Classic {
         if(e.Button==MouseButtons.Left&&e.X>=U(26)&&e.X<list.ClientSize.Width-U(26)&&TagColumn(e.X)==0&&list.IndexFromPoint(e.Location)>=0)
             CopyText(Current);
     }
+    bool SameRows(Entry[] items){
+        if(list.Items.Count!=items.Length)return false;
+        for(int i=0;i<items.Length;i++)if(list.Items[i]!=items[i])return false;
+        return true;
+    }
     void RefreshList(Entry select,bool searching=false){
         if(busy)return;
         if(!searching)StyleStrip();
@@ -298,8 +305,14 @@ public partial class Window:Classic {
         else{
             busy=true;list.BeginUpdate();
             try{
-                list.Items.Clear();list.Items.AddRange(items);
-                if(select!=null)list.SelectedIndex=Array.IndexOf(items,select);
+                if(searching&&SameRows(items)){
+                    // A narrower query can still match exactly the same rows.
+                    if(list.SelectedIndex>=0)list.SelectedIndex=-1;
+                    if(list.TopIndex>0)list.TopIndex=0;
+                }else{
+                    list.Items.Clear();list.Items.AddRange(items);
+                    if(select!=null)list.SelectedIndex=Array.IndexOf(items,select);
+                }
             }finally{list.EndUpdate();busy=false;}
         }
         count.Text=items.Length+" 条";
@@ -471,12 +484,18 @@ public partial class Window:Classic {
             case Keys.F3:case Keys.F4:
                 if(view==1&&list.Focused&&Current!=null){ShowTagPicker(list.SelectedIndex,key==Keys.F3?1:2);return true;}break;
             case Keys.Control|Keys.S:if(save.Enabled)Edit(null,true);else SaveBody();return true;
-            case Keys.Control|Keys.Enter:
+            case Keys.Control|Keys.Enter:CopyText();return true;
             case Keys.Enter:
-                if(key==Keys.Enter&&!list.Focused&&!search.Focused&&ActiveControl!=search)break;
-                if(key==Keys.Enter&&view==0&&picked.Count==0&&shown==null&&quick.Count>0){CopyText(quick[0]);return true;}
-                if(key==Keys.Enter&&view!=0&&picked.Count==0&&Current==null&&list.Items.Count>0)list.SelectedIndex=0;
-                CopyText();return true;
+                bool inSearch=search.Focused||ActiveControl==search;
+                if(!inSearch&&!list.Focused)break;
+                bool query=inSearch&&search.TextLength>0;
+                if(!query&&picked.Count>0)CopyText();
+                else if(view==0&&quick.Count>0)CopyText(quick[0]);
+                else if(view!=0&&list.Items.Count>0){
+                    if(Current==null)list.SelectedIndex=0;
+                    CopyText(Current);
+                }else if(query)Say("没有匹配项");
+                return true;
             case Keys.Space:if(list.Focused){Toggle(Current);return true;}break;
             case Keys.Delete:
                 if(search.Focused||preview.Focused||groups.Focused||tags.Focused)break;

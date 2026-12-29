@@ -304,6 +304,7 @@ public partial class Window {
             string joined=other+f.db.Joiner+draft;
             Check(f.preview.Text==joined&&f.shown==null&&f.save.Enabled&&!f.edit.Enabled,"join in click order");
             f.preview.Text="临时组合";
+            Check(f.changed&&f.shown==null&&f.PendingEdits==f.drafts.Count+1,"count unsaved composition on exit");
             f.Tab(1);f.search.Text="不存在的关键词";
             Check(f.preview.Text=="临时组合"&&!f.edit.Enabled&&f.save.Enabled,"temporary composition");
             f.restore.PerformClick();
@@ -339,6 +340,68 @@ public partial class Window {
             f.preview.Text=draft;
             f.Size=new Size(U(390),U(509));
             Snap(f,Path.Combine(dir,"inline.png"));
+        }
+    }
+    static void TestSearchAndDataProtection(){
+        var db=Library.Default();
+        var many=new Library();
+        for(int i=0;i<10;i++){
+            many.Items.Add(new Entry{Id=i.ToString(),Group=i%2==0?"A":"B",Tags=i%3==0?"T":""});
+            many.Touch(i.ToString());
+        }
+        Check(many.RemoveGroup("A",true)==5&&many.RemoveTag("t",true)==2,"remove interleaved groups and tags");
+        Check(many.Items.Select(x=>x.Id).SequenceEqual(new[]{"1","5","7"})&&
+              many.Recent.SequenceEqual(new[]{"7","5","1"}),"preserve survivors and recent order");
+        const string body="    第一行\r\n\t第二行  \r\n\r\n";
+        using(var editor=new Editor(new Entry{Title=" 示例 ",Group="Default",Body=body},db.Groups,db.AllTags())){
+            var box=editor.Controls.OfType<TextBox>().Single(x=>x.Multiline);
+            box.Text="  \r\n\t";
+            editor.TestCmdKey(Keys.Control|Keys.S);
+            Check(editor.DialogResult!=DialogResult.OK,"blank body blocked");
+            box.Text=body;
+            editor.TestCmdKey(Keys.Control|Keys.S);
+            Check(editor.DialogResult==DialogResult.OK&&editor.Value.Body==body&&editor.Value.Title=="示例","preserve exact editor body");
+        }
+        using(var f=new Window(db,true)){
+            f.Opacity=0;f.Show();Application.DoEvents();
+            string copied=null;
+            f.TestCopyHook=text=>copied=text;
+            f.Toggle(db.Items[0]);
+            f.preview.Text="保留的草稿";
+            for(int view=0;view<=1;view++){
+                f.Tab(view);f.ActiveControl=f.search;f.search.Text=db.Items[1].Title;
+                copied=null;f.TestCmdKey(Keys.Enter);
+                Check(copied==db.Items[1].Body&&f.preview.Text=="保留的草稿","Enter uses match with retained pick");
+                f.search.Text="不存在的结果";copied=null;f.TestCmdKey(Keys.Enter);
+                Check(copied==null&&f.status.Text=="没有匹配项","no stale copy when no match");
+                f.TestCmdKey(Keys.Control|Keys.Enter);
+                Check(copied=="保留的草稿","Ctrl+Enter copies preview");
+            }
+            f.ClearSelection();f.search.Text="调";f.list.SelectedIndex=1;
+            f.search.Text="调试";Check(f.list.Items.Count>1&&f.Current==null&&f.shown==null,"query clears selection even with same rows");
+            f.list.SelectedIndex=1;f.ActiveControl=f.search;f.TestCmdKey(Keys.Enter);
+            Check(copied==f.Current.Body,"explicit list selection wins");
+            f.search.Text=db.Items[0].Title;f.search.Text=db.Items[1].Title;
+            Check(f.list.Items.Count==1&&f.list.Items[0]==db.Items[1],"same count different rows");
+
+            int writes=0;
+            f.TestPersistHook=delegate{writes++;return true;};
+            f.ScheduleSave();
+            f.suspended=true;f.OnDelayTick(null,EventArgs.Empty);
+            Check(writes==0&&f.dirty&&f.delay.Enabled,"no intermediate writes during modal edit");
+            f.suspended=false;f.OnDelayTick(null,EventArgs.Empty);
+            Check(writes==1&&!f.dirty&&!f.delay.Enabled,"pending save resumes after modal edit");
+
+            var custom=new DataObject();
+            custom.SetData("Leitschm.Test.Private",false,new MemoryStream(new byte[]{1}));
+            custom.SetData(DataFormats.UnicodeText,false,"例子");
+            f.sendSnapshot=CaptureClipboard(custom);
+            Check(f.sendSnapshot==null,"custom clipboard cannot be backed up");
+            f.sending=true;f.BeginPaste(0);
+            Check(!f.sending&&!f.sendTimer.Enabled&&f.status.Text=="无法备份剪贴板","reject unsupported clipboard without pasting");
+            var plain=new DataObject();
+            plain.SetData(DataFormats.UnicodeText,false,"例子");
+            using(var snap=CaptureClipboard(plain))Check(snap!=null&&snap.Text=="例子","plain clipboard can be backed up");
         }
     }
     static int Test(string dir){
@@ -415,6 +478,7 @@ public partial class Window {
             }
             TestEditing(dir);
             TestRows(dir);
+            TestSearchAndDataProtection();
             using(var f=new Window(Library.Default(),true)){
                 Snap(f,Path.Combine(dir,"window.png"));
                 var click=new MouseEventArgs(MouseButtons.Left,1,5,5,0);
@@ -757,6 +821,11 @@ public partial class Window {
         Directory.CreateDirectory(dir);
         string log=Path.Combine(dir,"send-result.txt");
         ClipboardSnapshot userClip=CaptureClipboard();
+        if(userClip==null||userClip.Empty){
+            if(userClip!=null)userClip.Dispose();
+            File.WriteAllText(log,"Cannot back up clipboard. Send tests skipped.");
+            return 2;
+        }
         Process proc=null;
         try{
             var psi=new ProcessStartInfo(Application.ExecutablePath,"--receiver"){
@@ -781,7 +850,9 @@ public partial class Window {
                 AllowSetForegroundWindow(recvPid);
                 string ans=rpc("FOCUS "+win+" "+ctrl);
                 IntPtr expected=win=="B"?hwndB:hwndA;
-                if(win!="P")Check(await WaitUntilAsync(()=>GetForegroundWindow()==expected,1000),"focus receiver "+win+" "+ctrl+" fg="+GetForegroundWindow()+" ans="+ans);
+                // A background test runner may need the receiver activated once by the desktop.
+                int timeout=ctrl=="native"?15000:1000;
+                if(win!="P")Check(await WaitUntilAsync(()=>GetForegroundWindow()==expected,timeout),"focus receiver "+win+" "+ctrl+" fg="+GetForegroundWindow()+" ans="+ans);
                 await Task.Delay(40);
             };
 
@@ -803,6 +874,7 @@ public partial class Window {
                             f.preview.Text=txt;
                         };
                         Func<Task> clickBackgroundSend=async ()=>{
+                            Check(GetForegroundWindow()==hwndA,"test receiver must still own focus");
                             const int activate=(0x201<<16)|1,point=(10<<16)|12;
                             Check(TestMessage(f.send.Handle,0x21,f.Handle.ToInt32(),activate)==(IntPtr)3,"background send MA_NOACTIVATE");
                             TestMessage(f.send.Handle,0x201,1,point);
@@ -980,6 +1052,20 @@ public partial class Window {
                         Check(f.pendingRestore!=null,"12 pending restore armed");
                         f.FlushPendingClipboardRestore();
                         Check(f.pendingRestore==null&&Clipboard.GetText(TextDataFormat.UnicodeText)=="退出立即恢复","12 flush restores clipboard");
+
+                        // 13. An unsupported format must block both paste and auto-Enter.
+                        var custom=new DataObject();
+                        const string privateFormat="Leitschm.Test.Private";
+                        custom.SetData(privateFormat,false,new MemoryStream(new byte[]{1}));
+                        Clipboard.SetDataObject(custom,true,3,30);
+                        uint seq=GetClipboardSequenceNumber();
+                        f.db.AutoEnter=true;
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        st=ReceiverState.Parse(rpc("STATE"));
+                        Check(st.PasteA==0&&st.EnterA==0&&f.status.Text=="无法备份剪贴板"&&
+                              GetClipboardSequenceNumber()==seq&&Clipboard.GetDataObject().GetDataPresent(privateFormat,false),
+                              "13 unsupported clipboard unchanged");
                     }catch(Exception ex){
                         runError=ex;
                     }finally{
@@ -992,7 +1078,7 @@ public partial class Window {
             proc.StandardInput.WriteLine("QUIT");
             proc.StandardInput.Flush();
             proc.WaitForExit(3000);
-            File.WriteAllText(log,"PASS  send-e2e  bits="+(IntPtr.Size*8)+"  scenarios=12");
+            File.WriteAllText(log,"PASS  send-e2e  bits="+(IntPtr.Size*8)+"  scenarios=13");
             return 0;
         }catch(Exception ex){
             File.WriteAllText(log,ex.ToString());

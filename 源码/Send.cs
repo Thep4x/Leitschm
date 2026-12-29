@@ -221,7 +221,6 @@ public partial class Window {
 
     InputTarget? target;
     bool sending;
-    int bgSwitches;
     IntPtr foregroundHook;
     WinEventProc foregroundHookProc;
     ClipboardSnapshot pendingRestore;
@@ -235,7 +234,7 @@ public partial class Window {
     IntPtr sendActivate,sendWindow;
     uint sendPid,sendSeq;
     string sendText;
-    bool sendAutoEnter,sendNative,sendKeepClipboard;
+    bool sendAutoEnter,sendNative;
     PasteKind sendPasteMode;
     int sendStep;
     ClipboardSnapshot sendSnapshot;
@@ -262,10 +261,6 @@ public partial class Window {
     void OnForegroundChanged(IntPtr hook,uint evt,IntPtr hwnd,int idObject,int idChild,uint thread,uint time){
         if(closing||IsDisposed||hwnd==IntPtr.Zero)return;
         RememberTarget(hwnd);
-        if(!Visible&&!sending&&pendingRestore==null&&++bgSwitches>=8){
-            bgSwitches=0;
-            SetProcessWorkingSetSize(GetCurrentProcess(),(IntPtr)(-1),(IntPtr)(-1));
-        }
     }
 
     static bool HasWord(string[] list,string value){
@@ -431,12 +426,13 @@ public partial class Window {
 
     static byte[] ReadClipboardBytes(IDataObject data,string format,int maxBytes){
         if(!data.GetDataPresent(format,false))return null;
-        var stream=data.GetData(format,false) as MemoryStream;
+        var value=data.GetData(format,false);
+        var stream=value as MemoryStream;
         if(stream!=null){
             if(stream.Length<=0||stream.Length>maxBytes)return null;
             return stream.ToArray();
         }
-        var raw=data.GetData(format,false) as byte[];
+        var raw=value as byte[];
         if(raw!=null&&raw.Length>0&&raw.Length<=maxBytes)return (byte[])raw.Clone();
         return null;
     }
@@ -478,9 +474,9 @@ public partial class Window {
             data.SetData(TransientClipboardFormats[i],new MemoryStream(new byte[]{0,0,0,0}));
         return data;
     }
-    static ClipboardSnapshot CaptureClipboard(){
+    static ClipboardSnapshot CaptureClipboard(IDataObject data=null){
         try{
-            var data=Clipboard.GetDataObject();
+            if(data==null)data=Clipboard.GetDataObject();
             if(data==null)return null;
             string[] formats=data.GetFormats(false);
             if(formats==null||formats.Length==0)return new ClipboardSnapshot{WasEmpty=true};
@@ -531,8 +527,9 @@ public partial class Window {
         }catch(Exception){}
         return null;
     }
-    static void ClearClipboard(){
+    static void ClearClipboard(uint? expectedSeq=null){
         for(int i=0;i<3;i++){
+            if(expectedSeq.HasValue&&GetClipboardSequenceNumber()!=expectedSeq.Value)return;
             try{Clipboard.Clear();return;}
             catch(ExternalException){if(i<2)System.Threading.Thread.Sleep(30);}
         }
@@ -541,7 +538,7 @@ public partial class Window {
         if(snapshot==null||snapshot.Empty||GetClipboardSequenceNumber()!=expectedSeq)return;
         Bitmap decoded=null;
         try{
-            if(snapshot.WasEmpty)ClearClipboard();
+            if(snapshot.WasEmpty)ClearClipboard(expectedSeq);
             else{
                 if(snapshot.Image==null&&snapshot.Png!=null){
                     try{
@@ -551,7 +548,8 @@ public partial class Window {
                     }catch(Exception){}
                     if(decoded!=null)snapshot.Image=decoded;
                 }
-                Clipboard.SetDataObject(BuildTransientClipboardData(null,snapshot),true,3,30);
+                var data=BuildTransientClipboardData(null,snapshot);
+                if(GetClipboardSequenceNumber()==expectedSeq)Clipboard.SetDataObject(data,true,3,30);
             }
         }catch(Exception){}
         finally{
@@ -584,16 +582,7 @@ public partial class Window {
         pendingRestoreSeq=expectedSeq;
         restoreTimer.Start();
     }
-    void OnRestoreTimerTick(object s,EventArgs e){
-        restoreTimer.Stop();
-        var current=pendingRestore;
-        uint expectedSeq=pendingRestoreSeq;
-        pendingRestore=null;pendingRestoreSeq=0;
-        if(current==null)return;
-        try{
-            if(!IsDisposed)RestoreClipboardIfUnchanged(current,expectedSeq);
-        }finally{current.Dispose();}
-    }
+    void OnRestoreTimerTick(object s,EventArgs e){if(!IsDisposed)FlushPendingClipboardRestore();}
 
     enum SendResult { Failed, Inserted, Stopped, Entered }
 #if CHECK
@@ -618,11 +607,11 @@ public partial class Window {
         sendPhase=SendPhase.Idle;
         ReleaseHeldKeys();
         if(sendSnapshot!=null){
-            if(sendSeq!=0&&!sendKeepClipboard)RestoreClipboardIfUnchanged(sendSnapshot,sendSeq);
+            if(sendSeq!=0)RestoreClipboardIfUnchanged(sendSnapshot,sendSeq);
             sendSnapshot.Dispose();
             sendSnapshot=null;
         }
-        sendSeq=0;sendKeepClipboard=false;sendText=null;
+        sendSeq=0;sendText=null;
         sending=false;
     }
     bool SendWindowAlive(){
@@ -645,7 +634,7 @@ public partial class Window {
 #endif
         sendTarget=target.Value;
         sendText=text;
-        sendSnapshot=null;sendSeq=0;sendKeepClipboard=false;sendNative=false;
+        sendSnapshot=null;sendSeq=0;sendNative=false;
         try{
             if(!sendTarget.Valid()){if(!closing)Say("先点输入框");AbortSend();return;}
             IntPtr matched=sendTarget.MatchingForeground();
@@ -700,16 +689,23 @@ public partial class Window {
             OnWriteFinished(SendReady()&&InsertNative(nativeFocus,sendText));
             return;
         }
-        if(pendingRestore!=null&&GetClipboardSequenceNumber()==pendingRestoreSeq){
+        uint before=GetClipboardSequenceNumber();
+        if(pendingRestore!=null&&before==pendingRestoreSeq){
             restoreTimer.Stop();
-            sendSnapshot=pendingRestore;
+            sendSnapshot=pendingRestore;sendSeq=before;
             pendingRestore=null;pendingRestoreSeq=0;
         }else{
             ClearPendingClipboardRestore();
             sendSnapshot=CaptureClipboard();
         }
+        BeginPaste(before);
+    }
+    void BeginPaste(uint before){
+        if(sendSnapshot==null||sendSnapshot.Empty){Say("无法备份剪贴板");AbortSend();return;}
         try{
-            Clipboard.SetDataObject(BuildTransientClipboardData(Entry.Lines(sendText),null),true,5,40);
+            var data=BuildTransientClipboardData(Entry.Lines(sendText),null);
+            if(!SendReady()||before!=GetClipboardSequenceNumber()){Say("操作已取消");AbortSend();return;}
+            Clipboard.SetDataObject(data,true,5,40);
         }catch(ExternalException){Say("剪贴板忙");AbortSend();return;}
         sendSeq=GetClipboardSequenceNumber();
         ScheduleSend(SendPhase.ClipboardSettle,35);
@@ -742,11 +738,7 @@ public partial class Window {
     }
     void FinishSend(SendResult result){
         if(result==SendResult.Failed){
-            if(!closing&&Visible){
-                bool manualPaste=!sendNative&&sendSeq==GetClipboardSequenceNumber();
-                if(manualPaste)sendKeepClipboard=true;
-                Say(manualPaste?"请手动粘贴":"写入失败，请复制");
-            }
+            if(!closing&&Visible)Say("写入失败，请复制");
             AbortSend();
             return;
         }

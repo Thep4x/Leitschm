@@ -108,12 +108,13 @@ public partial class Window {
     Button choose,starButton;
     string[] Choices(){
         var all=AllTags;
-        var seen=new HashSet<string>();
-        var list=new List<string>(db.Groups.Count+all.Length+1);
-        for(int i=0;i<db.Groups.Count;i++){string k="1"+db.Groups[i];if(seen.Add(k))list.Add(k);}
-        string combo="2"+Library.ComboTag;if(seen.Add(combo))list.Add(combo);
-        for(int i=0;i<all.Length;i++){string k="2"+all[i];if(seen.Add(k))list.Add(k);}
-        return list.ToArray();
+        // Groups and AllTags are unique within each level. AllTags excludes ComboTag.
+        var choices=new string[db.Groups.Count+all.Length+1];
+        int n=0;
+        for(int i=0;i<db.Groups.Count;i++)choices[n++]="1"+db.Groups[i];
+        choices[n++]="2"+Library.ComboTag;
+        foreach(string tag in all)choices[n++]="2"+tag;
+        return choices;
     }
     void EditPins(){
         using(var d=new PinDialog(Choices(),db.Pins)){

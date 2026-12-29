@@ -368,36 +368,39 @@ public class Library {
         }
         Pins=next;
     }
+    int RemoveMatching(string name,bool first){
+        var ids=new HashSet<string>();
+        int keep=0;
+        for(int i=0;i<Items.Count;i++){
+            var item=Items[i];
+            if(first?item.Group==name:Entry.HasLabel(item.Labels,name))ids.Add(item.Id);
+            else{
+                if(keep!=i)Items[keep]=item;
+                keep++;
+            }
+        }
+        int removed=Items.Count-keep;
+        if(removed>0){Items.RemoveRange(keep,removed);Recent.RemoveAll(ids.Contains);}
+        return removed;
+    }
     public int RemoveGroup(string group,bool deleteItems){
         int removed=0;
-        if(deleteItems){
-            var ids=new HashSet<string>();
-            for(int i=Items.Count-1;i>=0;i--){
-                if(Items[i].Group==group){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
-            }
-            if(ids.Count>0)Recent.RemoveAll(ids.Contains);
-        }else{
-            bool any=false;
-            for(int i=0;i<Items.Count;i++)if(Items[i].Group==group){any=true;break;}
-            if(any){
+        if(deleteItems)removed=RemoveMatching(group,true);
+        else{
+            bool moved=false;
+            for(int i=0;i<Items.Count;i++){
+                if(Items[i].Group!=group)continue;
                 if(group=="未分类")return 0;
-                AddGroup("未分类");
-                for(int i=0;i<Items.Count;i++)if(Items[i].Group==group)Items[i].Group="未分类";
+                Items[i].Group="未分类";moved=true;
             }
+            if(moved)AddGroup("未分类");
         }
         Groups.Remove(group);
         Pins.Remove("1"+group);
         return removed;
     }
     public int RemoveTag(string tag,bool deleteItems){
-        int removed=0;
-        if(deleteItems){
-            var ids=new HashSet<string>();
-            for(int i=Items.Count-1;i>=0;i--){
-                if(Entry.HasLabel(Items[i].Labels,tag)){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
-            }
-            if(ids.Count>0)Recent.RemoveAll(ids.Contains);
-        }
+        int removed=deleteItems?RemoveMatching(tag,false):0;
         ReplaceTag(tag,"");
         return removed;
     }

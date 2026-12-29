@@ -135,10 +135,11 @@ public class Editor:Classic {
     }
     void OnPickTagItem(object s,EventArgs e){tag.Text=String.Join(" ",Entry.Split(tag.Text+" "+(string)((MenuItem)s).Tag));}
     void Save(object s,EventArgs e){
-        if(title.Text.Trim()==""){title.Focus();return;}
-        if(group.Text.Trim()==""){group.Focus();return;}
-        if(body.Text.Trim()==""){body.Focus();return;}
-        Value.Title=title.Text.Trim();Value.Group=group.Text.Trim();Value.Body=body.Text.Trim();
+        string name=title.Text.Trim(),category=group.Text.Trim(),text=body.Text;
+        if(name==""){title.Focus();return;}
+        if(category==""){group.Focus();return;}
+        if(String.IsNullOrWhiteSpace(text)){body.Focus();return;}
+        Value.Title=name;Value.Group=category;Value.Body=text;
         Value.Tags=Entry.JoinTags(Entry.Split(tag.Text));Value.Combo=combo;Value.Mine=true;
         if(Value.Id==null)Value.Id=Guid.NewGuid().ToString("N");
         DialogResult=DialogResult.OK;

@@ -82,10 +82,14 @@ public partial class Window {
     void OnWindowVisibleChanged(object s,EventArgs e){
         if(closing)return;
         Watch();
-        if(Visible){bgSwitches=0;idleTrim.Stop();}
-        else{bgSwitches=0;idleTrim.Stop();idleTrim.Start();}
+        idleTrim.Stop();
+        if(!Visible)idleTrim.Start();
     }
-    void OnDelayTick(object s,EventArgs e){delay.Stop();if(dirty)Persist();}
+    void OnDelayTick(object s,EventArgs e){
+        // Modal dialogs run their own message loop. Never save an in-progress tag edit.
+        if(suspended)return;
+        delay.Stop();if(dirty)Persist();
+    }
     void OnShellShown(object s,EventArgs e){SetHot();StartTargetTracking();}
     void OnWindowClosing(object s,FormClosingEventArgs e){
         bool userClose=e.CloseReason==CloseReason.UserClosing;
@@ -182,8 +186,9 @@ public partial class Window {
         Remember();
     }
     void ResumeDraftEdit(){OpenPanel();ReviewDraft();}
+    int PendingEdits {get{return drafts.Count+(changed?1:0);}}
     void Quit(){
-        int pending=drafts.Count+(shown!=null&&changed?1:0);
+        int pending=PendingEdits;
         if(pending>0&&!Ask("还有 "+pending+" 条正文未保存，放弃改动并退出吗？")){
             BeginInvoke((Action)ResumeDraftEdit);return;
         }
