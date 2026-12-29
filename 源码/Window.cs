@@ -32,7 +32,8 @@ public partial class Window:Classic {
     CheckBox pinned;
     Label status,desc,count;
     Button clear,save,edit,restore,copy,send,optionsButton;
-    ListBox list;QuickPanel quick;
+    ListBox list;QuickPanel quick;QuickSplitter quickSplit;
+    int splitStartY,splitStartTop,splitBeforeH;
     ToolTip tips=new ToolTip{ShowAlways=true};
     Timer notice=new Timer{Interval=1150};
     // Native selection can change before WinForms synchronizes SelectedItems.
@@ -122,6 +123,13 @@ public partial class Window:Classic {
         list.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
         list.VisibleChanged+=OnListVisibleChanged;
         quick=Put(new QuickPanel(),8,122,374,232);
+        quickSplit=Put(new QuickSplitter(),8,370,374,6);
+        quickSplit.MouseDown+=OnSplitDown;
+        quickSplit.MouseMove+=OnSplitMove;
+        quickSplit.MouseUp+=OnSplitUp;
+        quickSplit.MouseCaptureChanged+=OnSplitCaptureChanged;
+        quickSplit.MouseDoubleClick+=OnSplitDoubleClick;
+        tips.SetToolTip(quickSplit,"拖动调整正文区高度（双击恢复默认）");
         strip=Put(new Panel(),8,122,340,24);
         choose=CmdBtn("…",354,122,27,23,Cmd.Pins);tips.SetToolTip(choose,"编辑常驻标签");
         SizeChanged+=OnWindowSizeChanged;
@@ -318,18 +326,47 @@ public partial class Window:Classic {
         busy=false;quick.ResetWidths();RebuildStrip();
         if(refresh)RefreshList(current);
     }
+    void OnSplitDown(object o,MouseEventArgs e){
+        if(e.Button!=MouseButtons.Left||e.Clicks>1||view!=0)return;
+        quickSplit.Dragging=true;quickSplit.Capture=true;
+        splitStartY=Cursor.Position.Y;splitStartTop=QuickDescTop();splitBeforeH=db.QuickH;
+    }
+    void OnSplitMove(object o,MouseEventArgs e){
+        if(!quickSplit.Dragging)return;
+        int minTop=QuickMinDescTop(),maxTop=QuickMaxDescTop();
+        int nextTop=minTop>=maxTop?maxTop:Clamp(splitStartTop+(Cursor.Position.Y-splitStartY),minTop,maxTop);
+        int nextH=Math.Max(68,(int)Math.Round((edit.Top-U(8)-nextTop)/ScaleFactor));
+        if(db.QuickH==nextH)return;
+        db.QuickH=nextH;
+        LayoutStrip();
+    }
+    void EndSplitDrag(){
+        if(!quickSplit.Dragging)return;
+        quickSplit.Dragging=false;
+        if(quickSplit.Capture)quickSplit.Capture=false;
+        if(db.QuickH!=splitBeforeH)ScheduleSave();
+    }
+    void OnSplitUp(object o,MouseEventArgs e){if(e.Button==MouseButtons.Left)EndSplitDrag();}
+    void OnSplitCaptureChanged(object o,EventArgs e){if(quickSplit.Dragging&&!quickSplit.Capture)EndSplitDrag();}
+    void OnSplitDoubleClick(object o,MouseEventArgs e){
+        if(e.Button!=MouseButtons.Left)return;
+        quickSplit.Dragging=false;
+        if(quickSplit.Capture)quickSplit.Capture=false;
+        if(db.QuickH==0)return;
+        db.QuickH=0;LayoutStrip();ScheduleSave();
+    }
     void LayoutBody(){
         bool showDesc=desc.Text.Length>0;
         desc.Visible=showDesc;
-        int descTop=list.Bottom+U(4)+(view==0?U(25):0);
+        int descTop=view==0?QuickDescTop():list.Bottom+U(4);
         if(desc.Top!=descTop){desc.Top=descTop;restore.Top=descTop;}
         int top=showDesc?desc.Bottom+U(2):descTop;
         int h=edit.Top-U(8)-top;
         if(preview.Top!=top||preview.Height!=h)preview.SetBounds(preview.Left,top,preview.Width,h);
     }
     void Tab(int i,bool refresh=true){
-        view=i;strip.Visible=choose.Visible=quick.Visible=i==0;LayoutStrip();list.Visible=i!=0;
-        LayoutBody();
+        view=i;strip.Visible=choose.Visible=quick.Visible=quickSplit.Visible=i==0;list.Visible=i!=0;
+        if(i==0)LayoutStrip();else LayoutBody();
         NormalStatus();
         for(int j=0;j<5;j++){tabs[j].FlatStyle=j==i?FlatStyle.Popup:FlatStyle.Standard;tabs[j].BackColor=j==i?Color.FromArgb(232,232,232):Silver;tabs[j].ForeColor=j==i?Navy:Color.Black;}
         if(refresh)RefreshList(null);

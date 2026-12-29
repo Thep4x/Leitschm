@@ -218,6 +218,7 @@ public class Library {
             else if(key=="Joiner")db.Joiner=r.ReadString();
             else if(key=="Pin")db.Pin=r.ReadBool();
             else if(key=="Pins")db.Pins=r.ReadStringList();
+            else if(key=="QuickH")db.QuickH=r.ReadInt();
             else if(key=="Recent")db.Recent=r.ReadStringList();
             else if(key=="Version")db.Version=r.ReadInt();
             else if(key=="W")db.W=r.ReadInt();
@@ -278,13 +279,13 @@ public class Library {
             }
         }
         w.Write(']');
-        F(w,"Joiner",Joiner);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"Recent",Recent);
+        F(w,"Joiner",Joiner);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"QuickH",QuickH);F(w,"Recent",Recent);
         F(w,"Version",Version);F(w,"W",W);F(w,"X",X);F(w,"Y",Y);
         w.Write('}');
     }
     public List<Entry> Items=new List<Entry>();
     public List<string> Recent=new List<string>(), Groups=new List<string>();
-    public int X=-100000,Y,W=390,H=509,Hot=0;
+    public int X=-100000,Y,W=390,H=509,Hot=0,QuickH=0;
     public bool Pin=false, AfterCopy=false, Hover=true, AutoEnter=false;
     public string Joiner="\r\n";
     public static Library Default() {
@@ -468,6 +469,7 @@ public class Library {
         }
         db.Pins=pins;
         if(db.Hot<0||db.Hot>3)db.Hot=0;
+        if(db.QuickH<0)db.QuickH=0;
         if(db.Joiner==null)db.Joiner="\r\n";
         return db;
     }

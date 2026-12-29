@@ -53,6 +53,27 @@ class FilterButton:Button {
             TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding);
     }
 }
+class QuickSplitter:Control {
+    bool hovered,dragging;
+    public QuickSplitter(){
+        SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint,true);
+        Cursor=Cursors.SizeNS;BackColor=Classic.Silver;TabStop=false;
+    }
+    public bool Dragging {
+        get{return dragging;}
+        set{if(dragging!=value){dragging=value;Invalidate();}}
+    }
+    protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hovered=true;Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hovered=false;Invalidate();}
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.Clear(Classic.Silver);
+        int w=Math.Min(Classic.U(42),Math.Max(Classic.U(16),Width/4));
+        int x=(Width-w)/2,y=Height/2;
+        g.DrawLine(dragging||hovered?Pens.Navy:Pens.Gray,x,y-1,x+w,y-1);
+        g.DrawLine(Pens.White,x,y,x+w,y);
+    }
+}
 class PinDialog:Classic {
     public List<string> Result;
     readonly string[] keys;
@@ -194,8 +215,17 @@ public partial class Window {
     List<Entry> Results(){
         return db.Filter(view,firstFilters,secondFilters,search.Text);
     }
+    int QuickMinDescTop(){return strip.Bottom+U(2)+U(44)+U(6);}
+    int QuickMaxDescTop(){return edit.Top-U(8)-U(68);}
+    int QuickDescTop(){
+        int defTop=list.Bottom+U(4)+U(25);
+        if(db.QuickH<=0)return defTop;
+        int minTop=QuickMinDescTop(),maxTop=QuickMaxDescTop();
+        int desired=edit.Top-U(8)-U(db.QuickH);
+        return minTop>=maxTop?maxTop:Clamp(desired,minTop,maxTop);
+    }
     void LayoutStrip(){
-        if(view!=0||strip==null||choose==null||quick==null||list.Width<U(100))return;
+        if(view!=0||strip==null||choose==null||quick==null||quickSplit==null||edit==null||preview==null||list.Width<U(100))return;
         int w=list.Width-U(29),x=0,row=0,h=U(24),cap=(w-U(8))/5;
         strip.SuspendLayout();
         try{
@@ -207,7 +237,10 @@ public partial class Window {
         }finally{strip.ResumeLayout(false);}
         strip.SetBounds(list.Left,list.Top,w,h*(row+1));
         choose.SetBounds(list.Right-U(27),list.Top,U(27),h-U(1));
-        quick.SetBounds(list.Left,strip.Bottom+U(2),list.Width,Math.Max(U(30),list.Bottom+U(25)-strip.Bottom-U(2)));
+        int descTop=QuickDescTop(),splitH=U(6),splitTop=descTop-splitH;
+        quickSplit.SetBounds(list.Left,splitTop,list.Width,splitH);
+        quick.SetBounds(list.Left,strip.Bottom+U(2),list.Width,Math.Max(U(30),splitTop-(strip.Bottom+U(2))));
+        LayoutBody();
     }
 }
 }

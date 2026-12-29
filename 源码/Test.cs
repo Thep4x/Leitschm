@@ -382,8 +382,11 @@ public partial class Window {
             Check(rm.RemoveTag("t1",true)==1&&!rm.Items.Contains(g1)&&!rm.Recent.Contains("g1")&&!rm.Pins.Contains("2T1"),"remove tag with items");
             Check(rm.RemoveGroup("未分类",true)==0&&!rm.Groups.Contains("未分类"),"remove empty uncategorized");
             TestSendKeys();
-            var settings=Library.Default();settings.AutoEnter=true;settings.Save(path,false);
-            Check(Library.Read(path).AutoEnter,"persist auto Enter setting");
+            var settings=Library.Default();settings.AutoEnter=true;settings.QuickH=220;settings.Save(path,false);
+            var readSettings=Library.Read(path);
+            Check(readSettings.AutoEnter&&readSettings.QuickH==220,"persist auto Enter and QuickH settings");
+            settings.QuickH=-50;settings.Save(path,false);
+            Check(Library.Read(path).QuickH==0,"clamp negative QuickH on read");
             File.WriteAllText(path,File.ReadAllText(path).Replace("\"AutoEnter\":true","\"PasteOnly\":false"));
             Check(!Library.Read(path).AutoEnter,"legacy defaults to insert only");
             // Regression: hand-written JSON codec supports escapes, surrogate pairs, BOM, negative ints, unknown fields, and rejects bad JSON.
@@ -488,6 +491,24 @@ public partial class Window {
                     Application.DoEvents();
                     Check(optClicks==0,"drain optionsButton reopen click");
                 }finally{f.optionsButton.Click-=onOpt;}
+                // Regression: Quick tab preview splitter resizes preview cleanly, clamps on resize, preserves across tabs, and resets on double-click.
+                f.Size=new Size(U(390),U(509));
+                f.Tab(0);
+                f.ClearSelection();
+                f.quick.SelectItem(11,click);
+                int defaultPreviewH=f.preview.Height,defaultQuickH=f.quick.Height;
+                Check(f.quickSplit.Visible&&f.quick.Bottom==f.quickSplit.Top&&f.quickSplit.Bottom==f.desc.Top,"default quick splitter geometry");
+                f.db.QuickH=220;f.LayoutStrip();
+                Check(f.preview.Height>defaultPreviewH+U(80)&&f.quick.Height<defaultQuickH&&f.quick.Bottom==f.quickSplit.Top&&f.quickSplit.Bottom==f.desc.Top,"tall quick preview layout");
+                Snap(f,Path.Combine(dir,"quick-tall.png"));
+                f.Size=new Size(U(370),U(410));
+                Check(f.quick.Height>=U(44)&&f.preview.Bottom==f.edit.Top-U(8)&&f.db.QuickH==220,"clamp quick splitter on small window without losing QuickH");
+                f.Tab(1);Check(!f.quickSplit.Visible,"hide splitter on list tab");
+                f.Size=new Size(U(390),U(509));
+                f.Tab(0);Check(f.quickSplit.Visible&&f.preview.Height>defaultPreviewH+U(80),"restore custom QuickH on return to quick tab");
+                f.OnSplitDoubleClick(f.quickSplit,new MouseEventArgs(MouseButtons.Left,2,5,3,0));
+                Check(f.db.QuickH==0&&f.preview.Height==defaultPreviewH,"double-click splitter resets QuickH");
+                f.ClearSelection();
                 using(var ed=new Editor(a,d.Groups,f.AllTags))Snap(ed,Path.Combine(dir,"edit.png"));
                 using(var g=new GroupsDialog(db))Snap(g,Path.Combine(dir,"groups.png"));
                 using(var ed=new Editor(new Entry{Group="新组",Title="新条目",Tags="示例，中文 中文",Body="测试正文"},d.Groups,f.AllTags)){
