@@ -97,7 +97,6 @@ public class Editor:Classic {
         Lab("内容",12,133,44,22);
         body=Put(new TextBox{Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,Text=p.Body,MaxLength=1000000},12,155,373,169);
         var save=Btn("保存",207,336,85,27,Save);
-        save.Image=ActionIcons.Save;save.TextImageRelation=TextImageRelation.ImageBeforeText;
         Btn("取消",300,336,85,27,OnCloseClick);
         AcceptButton=save;
     }
