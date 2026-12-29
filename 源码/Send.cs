@@ -17,10 +17,12 @@ public partial class Window {
         bool pressed;
         public BackgroundClick(Control c,Action<MouseEventArgs> select=null){
             control=c;pick=select;
-            c.HandleCreated+=(s,e)=>AssignHandle(c.Handle);
-            c.HandleDestroyed+=(s,e)=>ReleaseHandle();
+            c.HandleCreated+=OnHandleCreated;
+            c.HandleDestroyed+=OnHandleDestroyed;
             if(c.IsHandleCreated)AssignHandle(c.Handle);
         }
+        void OnHandleCreated(object s,EventArgs e){AssignHandle(control.Handle);}
+        void OnHandleDestroyed(object s,EventArgs e){ReleaseHandle();}
         static void InvokeControl(Control c){
             var button=c as Button;
             if(button!=null){button.PerformClick();return;}
@@ -549,7 +551,8 @@ public partial class Window {
                 if(safeImg){
                     byte[] png=ReadClipboardBytes(data,PngClipboardFormat,MaxSnapshotPngBytes);
                     Bitmap copy=null;
-                    if(data.GetDataPresent(DataFormats.Bitmap)){
+                    // When PNG is already captured, defer recreating CF_BITMAP until restore to avoid holding a large uncompressed Bitmap simultaneously.
+                    if(png==null&&data.GetDataPresent(DataFormats.Bitmap)){
                         var img=data.GetData(DataFormats.Bitmap) as Image;
                         if(img!=null){
                             try{
@@ -587,10 +590,25 @@ public partial class Window {
     }
     static void RestoreClipboardIfUnchanged(ClipboardSnapshot snapshot,uint expectedSeq){
         if(snapshot==null||snapshot.Empty||GetClipboardSequenceNumber()!=expectedSeq)return;
+        Bitmap decoded=null;
         try{
             if(snapshot.WasEmpty)ClearClipboard();
-            else Clipboard.SetDataObject(BuildTransientClipboardData(null,snapshot),true,3,30);
+            else{
+                if(snapshot.Image==null&&snapshot.Png!=null){
+                    try{
+                        using(var ms=new MemoryStream(snapshot.Png,false))
+                        using(var img=Image.FromStream(ms,false,false))
+                            if((long)img.Width*img.Height<=MaxSnapshotImagePixels)decoded=new Bitmap(img);
+                    }catch(Exception){}
+                    if(decoded!=null)snapshot.Image=decoded;
+                }
+                Clipboard.SetDataObject(BuildTransientClipboardData(null,snapshot),true,3,30);
+            }
         }catch(Exception){}
+        finally{
+            if(decoded!=null&&snapshot.Image==decoded)snapshot.Image=null;
+            if(decoded!=null)decoded.Dispose();
+        }
     }
     void ClearPendingClipboardRestore(){
         restoreToken++;

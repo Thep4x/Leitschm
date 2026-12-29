@@ -359,6 +359,30 @@ public partial class Window {
             Check(Library.Read(path).AutoEnter,"persist auto Enter setting");
             File.WriteAllText(path,File.ReadAllText(path).Replace("\"AutoEnter\":true","\"PasteOnly\":false"));
             Check(!Library.Read(path).AutoEnter,"legacy defaults to insert only");
+            // Regression: hand-written JSON codec supports escapes, surrogate pairs, BOM, negative ints, unknown fields, and rejects bad JSON.
+            {
+                var jt=Library.Default();
+                jt.X=-100000;jt.Y=-42;
+                jt.Items.Add(new Entry{
+                    Id="json-edge",Title="引号\"反斜杠\\斜杠/",Group="Default",
+                    Body="第一行\r\n制表\t退格\b换页\f控制\x01表情😀",Tags="UI",Keywords=null,Mine=true
+                });
+                jt.Save(path,false);
+                var round=Library.Read(path);
+                var re=round.Items.Single(x=>x.Id=="json-edge");
+                Check(round.X==-100000&&round.Y==-42&&re.Title=="引号\"反斜杠\\斜杠/"&&re.Body=="第一行\r\n制表\t退格\b换页\f控制\x01表情😀"&&re.Keywords==null,"json roundtrip escapes");
+                string rawJson=File.ReadAllText(path,Encoding.UTF8);
+                string withExtras="\uFEFF"+rawJson.Insert(1,"\"ExtraObj\":{\"a\":[1,-2.5e3,true,false,null,\"\\u000d\\u000a\\uD83D\\uDE00\"]},\"ExtraArr\":[{}],");
+                File.WriteAllText(path,withExtras,new UTF8Encoding(true));
+                var parsedExtras=Library.Read(path);
+                Check(parsedExtras.Items.Count==jt.Items.Count&&parsedExtras.X==-100000,"json BOM and unknown fields");
+                foreach(string bad in new[]{"{}","null","[]","{\"Version\":2}","{\"Version\":2,\"Items\":[],\"Groups\":[],\"Recent\":[]}trailing","{\"Version\":2,\"Items\":[{\"Id\":\"x\"}","{\"Version\":2,\"Items\":[],\"Groups\":[],\"Recent\":[],\"X\":abc}"}){
+                    File.WriteAllText(path,bad,Encoding.UTF8);
+                    bool threw=false;
+                    try{Library.Read(path);}catch(InvalidDataException){threw=true;}
+                    Check(threw,"json reject invalid: "+bad);
+                }
+            }
             TestEditing(dir);
             TestRows(dir);
             using(var f=new Window(Library.Default(),true)){
@@ -419,8 +443,11 @@ public partial class Window {
             }
             string keyState;
             using(var live=new Window(Library.Default())){
-                live.Opacity=0;live.rail.Opacity=0;live.rail.ByHover=false;
+                live.Opacity=0;
+                Check(live.rail==null,"lazy rail before collapse");
                 live.Show();Application.DoEvents();
+                Check(live.rail==null,"lazy rail after show");
+                live.EnsureRail();live.rail.Opacity=0;live.rail.ByHover=false;
                 keyState=live.registered?"registered":"in use";
                 live.db.Hot=1;live.SetHot();keyState+="  Ctrl+Alt+P="+live.registered;
                 live.db.Hot=2;live.SetHot();keyState+="  Ctrl+Alt+Space="+live.registered;
@@ -442,11 +469,13 @@ public partial class Window {
                 live.Left=client.Width-live.Width;Check(live.ButtonPosition(client).X==client.Width-live.rail.Width,"right edge");
                 live.OutsidePress(true);Check(live.Visible,"inside");
                 live.OutsidePress(false);Application.DoEvents();
-                Check(!live.Visible,"outside");
+                Check(!live.Visible&&live.idleTrim.Enabled,"outside arms idle trim");
+                live.TrimMemory();
+                Check(!live.idleTrim.Enabled,"trim disarms timer");
                 Check(live.rail.Width==2*live.mini.Width&&live.rail.Height==2*live.mini.Height,"double rail size "+live.rail.Size);
                 using(var b=new Bitmap(live.rail.Width,live.rail.Height)){live.rail.DrawToBitmap(b,live.rail.ClientRectangle);b.Save(Path.Combine(dir,"rail.png"));}
                 live.HoverPanel();Application.DoEvents();
-                Check(live.Visible&&!live.rail.Visible&&live.passiveOpen,"hover");
+                Check(live.Visible&&!live.rail.Visible&&live.passiveOpen&&!live.idleTrim.Enabled,"hover cancels idle trim");
                 Check(!IsPress(0)&&!IsPress(2)&&!IsPress(0x400)&&IsPress(1)&&IsPress(4),"button flags");
                 live.OutsidePress(true);Check(live.Visible,"hover inside");
                 live.OutsidePress(false);Application.DoEvents();
@@ -454,8 +483,9 @@ public partial class Window {
                 live.Remember();live.dirty=false;live.Remember();Check(!live.dirty,"remember no-op");
                 live.OpenPanel();Application.DoEvents();
                 Check(live.Visible&&!live.rail.Visible,"wake");
-                live.Close();Check(!live.Visible&&!live.IsDisposed,"tray");
-                live.OpenPanel();Check(live.Visible,"restore");
+                live.Close();Check(!live.Visible&&!live.IsDisposed&&live.idleTrim.Enabled,"tray arms idle trim");
+                live.TrimMemory();
+                live.OpenPanel();Check(live.Visible&&!live.idleTrim.Enabled,"restore");
                 live.Quit();Check(live.IsDisposed,"exit");
             }
             File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  Ctrl+Alt+Q="+keyState);
@@ -839,6 +869,29 @@ public partial class Window {
                         using(var got=Clipboard.GetImage() as Bitmap){
                             Check(got!=null&&got.Width==16&&got.Height==16&&got.GetPixel(2,2).ToArgb()==Color.FromArgb(12,34,56).ToArgb(),
                                 "11d image pixel preserved");
+                        }
+
+                        // 11e. PNG + Bitmap screenshot avoids duplicating Bitmap while snapshotted and still restores both formats.
+                        using(var bmp=new Bitmap(16,16))
+                        using(var pngStream=new MemoryStream()){
+                            bmp.SetPixel(3,4,Color.FromArgb(78,90,123));
+                            bmp.Save(pngStream,System.Drawing.Imaging.ImageFormat.Png);
+                            var imgObj=new DataObject();
+                            imgObj.SetData(DataFormats.Bitmap,true,bmp);
+                            imgObj.SetData(PngClipboardFormat,false,new MemoryStream(pngStream.ToArray()));
+                            Clipboard.SetDataObject(imgObj,true,5,30);
+                        }
+                        using(var snap=CaptureClipboard()){
+                            Check(snap!=null&&snap.Png!=null&&snap.Image==null,"11e png snapshot skips duplicate bitmap");
+                        }
+                        rpc("CLEAR");await focusRecv("A","custom");
+                        await clickBackgroundSend();
+                        Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11e restore timer");
+                        var afterPng=Clipboard.GetDataObject();
+                        Check(afterPng!=null&&afterPng.GetDataPresent(PngClipboardFormat,false)&&Clipboard.ContainsImage(),"11e both PNG and Bitmap restored");
+                        using(var got=Clipboard.GetImage() as Bitmap){
+                            Check(got!=null&&got.Width==16&&got.Height==16&&got.GetPixel(3,4).ToArgb()==Color.FromArgb(78,90,123).ToArgb(),
+                                "11e restored bitmap pixel matches PNG");
                         }
 
                         // 12. Closing/flushing while clipboard restore is pending restores immediately.

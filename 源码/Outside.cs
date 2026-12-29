@@ -53,11 +53,18 @@ public partial class Window {
         var b=Put(new CheckBox{AccessibleName="悬停展开 · 外点收起",Appearance=Appearance.Button,Checked=db.Hover,
             TextAlign=ContentAlignment.MiddleCenter,BackColor=Silver,AutoSize=false,TabStop=false},325,6,19,17);
         b.Anchor=AnchorStyles.Top|AnchorStyles.Right;
-        Action refresh=()=>{b.ForeColor=b.Checked?Navy:Color.Black;b.BackColor=b.Checked?Color.WhiteSmoke:Silver;};
-        b.Paint+=(o,e)=>Glyph.Draw(e.Graphics,b.ClientRectangle,false,b.Checked,false);
-        tips.SetToolTip(b,b.AccessibleName);refresh();
-        b.CheckedChanged+=(o,e)=>{refresh();db.Hover=b.Checked;if(rail!=null){rail.ByHover=b.Checked;Watch();}Persist();};
+        b.Paint+=OnHoverPaint;
+        tips.SetToolTip(b,b.AccessibleName);StyleHover(b);
+        b.CheckedChanged+=OnHoverCheckedChanged;
         return b;
+    }
+    static void StyleHover(CheckBox b){b.ForeColor=b.Checked?Navy:Color.Black;b.BackColor=b.Checked?Color.WhiteSmoke:Silver;}
+    static void OnHoverPaint(object o,PaintEventArgs e){var b=(CheckBox)o;Glyph.Draw(e.Graphics,b.ClientRectangle,false,b.Checked,false);}
+    void OnHoverCheckedChanged(object o,EventArgs e){
+        var b=(CheckBox)o;StyleHover(b);db.Hover=b.Checked;
+        if(rail!=null)rail.ByHover=b.Checked;
+        if(tray!=null)Watch();
+        Persist();
     }
 }
 }

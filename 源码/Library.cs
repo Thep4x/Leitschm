@@ -1,11 +1,11 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Linq;
 using System.Collections.Generic;
-using System.Runtime.Serialization.Json;
 
 namespace Leitschm {
 public class Entry {
@@ -59,7 +59,209 @@ public class Library {
             unchecked{int h=title.GetHashCode();h=h*31+group.GetHashCode();h=h*31+body.GetHashCode();h=h*31+tags.GetHashCode();return h*31+(combo?1:0);}
         }
     }
-    static readonly DataContractJsonSerializer JsonCodec=new DataContractJsonSerializer(typeof(Library));
+    static readonly UTF8Encoding Utf8NoBom=new UTF8Encoding(false);
+    static InvalidDataException BadJson(){return new InvalidDataException("JSON 格式无效。");}
+    sealed class JsonReader {
+        readonly string s;
+        int pos;
+        public JsonReader(string text){s=text;if(s.Length>0&&s[0]=='\uFEFF')pos=1;}
+        void Ws(){while(pos<s.Length&&s[pos]<=' '&&(s[pos]==' '||s[pos]=='\t'||s[pos]=='\r'||s[pos]=='\n'))pos++;}
+        public char Peek(){Ws();return pos<s.Length?s[pos]:'\0';}
+        public void Expect(char c){if(Peek()!=c)throw BadJson();pos++;}
+        public bool AtEnd(){Ws();return pos==s.Length;}
+        static bool IsIdent(char c){return c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='_';}
+        bool MatchWord(string word){
+            Ws();int end=pos+word.Length;
+            if(end<=s.Length&&string.CompareOrdinal(s,pos,word,0,word.Length)==0&&(end==s.Length||!IsIdent(s[end]))){pos=end;return true;}
+            return false;
+        }
+        public bool TryNull(){return MatchWord("null");}
+        public bool ReadBool(){
+            if(MatchWord("true"))return true;
+            if(MatchWord("false"))return false;
+            throw BadJson();
+        }
+        public int ReadInt(){
+            Ws();int start=pos;
+            if(pos<s.Length&&s[pos]=='-')pos++;
+            int d=pos;while(pos<s.Length&&s[pos]>='0'&&s[pos]<='9')pos++;
+            int v;
+            if(pos==d||!int.TryParse(s.Substring(start,pos-start),NumberStyles.Integer,CultureInfo.InvariantCulture,out v))throw BadJson();
+            return v;
+        }
+        static int Hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;}
+        public string ReadString(){
+            if(TryNull())return null;
+            Expect('"');int start=pos;
+            while(pos<s.Length){
+                char c=s[pos];
+                if(c=='"'){int end=pos++;return s.Substring(start,end-start);}
+                if(c=='\\')break;
+                if(c<0x20)throw BadJson();
+                pos++;
+            }
+            var sb=new StringBuilder(s,start,pos-start,Math.Max(16,pos-start+16));
+            while(pos<s.Length){
+                char c=s[pos++];
+                if(c=='"')return sb.ToString();
+                if(c=='\\'){
+                    if(pos>=s.Length)throw BadJson();
+                    char e=s[pos++];
+                    if(e=='"'||e=='\\'||e=='/')sb.Append(e);
+                    else if(e=='b')sb.Append('\b');
+                    else if(e=='f')sb.Append('\f');
+                    else if(e=='n')sb.Append('\n');
+                    else if(e=='r')sb.Append('\r');
+                    else if(e=='t')sb.Append('\t');
+                    else if(e=='u'){
+                        if(pos+4>s.Length)throw BadJson();
+                        int code=0;
+                        for(int i=0;i<4;i++){int d=Hex(s[pos++]);if(d<0)throw BadJson();code=(code<<4)|d;}
+                        sb.Append((char)code);
+                    }else throw BadJson();
+                }else if(c<0x20)throw BadJson();
+                else sb.Append(c);
+            }
+            throw BadJson();
+        }
+        public bool NextSep(ref bool first,char close){
+            char next=Peek();
+            if(first){first=false;if(next==close){pos++;return false;}return true;}
+            if(next==','){pos++;return true;}
+            if(next==close){pos++;return false;}
+            throw BadJson();
+        }
+        public bool NextKey(ref bool first,out string key){
+            if(!NextSep(ref first,'}')){key=null;return false;}
+            if(Peek()!='"')throw BadJson();
+            key=ReadString();Expect(':');return true;
+        }
+        public List<string> ReadStringList(){
+            if(TryNull())return null;
+            Expect('[');var list=new List<string>();bool first=true;
+            while(NextSep(ref first,']'))list.Add(ReadString());
+            return list;
+        }
+        void Digits(){int d=pos;while(pos<s.Length&&s[pos]>='0'&&s[pos]<='9')pos++;if(pos==d)throw BadJson();}
+        public void SkipValue(int depth=0){
+            if(depth>64)throw BadJson();
+            char c=Peek();
+            if(c=='"'){ReadString();return;}
+            if(c=='{'){pos++;bool f=true;string k;while(NextKey(ref f,out k))SkipValue(depth+1);return;}
+            if(c=='['){pos++;bool f=true;while(NextSep(ref f,']'))SkipValue(depth+1);return;}
+            if(c=='t'||c=='f'){ReadBool();return;}
+            if(TryNull())return;
+            if(c=='-'||(c>='0'&&c<='9')){
+                if(c=='-')pos++;
+                Digits();
+                if(pos<s.Length&&s[pos]=='.'){pos++;Digits();}
+                if(pos<s.Length&&(s[pos]=='e'||s[pos]=='E')){pos++;if(pos<s.Length&&(s[pos]=='+'||s[pos]=='-'))pos++;Digits();}
+                return;
+            }
+            throw BadJson();
+        }
+    }
+    static Entry ReadEntry(JsonReader r){
+        if(r.TryNull())return null;
+        r.Expect('{');var e=new Entry();bool first=true;string key;
+        while(r.NextKey(ref first,out key)){
+            if(key=="Body")e.Body=r.ReadString();
+            else if(key=="Combo")e.Combo=r.ReadBool();
+            else if(key=="Fav")e.Fav=r.ReadBool();
+            else if(key=="Group")e.Group=r.ReadString();
+            else if(key=="Id")e.Id=r.ReadString();
+            else if(key=="Keywords")e.Keywords=r.ReadString();
+            else if(key=="Mine")e.Mine=r.ReadBool();
+            else if(key=="Tags")e.Tags=r.ReadString();
+            else if(key=="Title")e.Title=r.ReadString();
+            else r.SkipValue();
+        }
+        return e;
+    }
+    static Library ParseJson(string text){
+        var r=new JsonReader(text);
+        if(r.TryNull()){if(!r.AtEnd())throw BadJson();return null;}
+        r.Expect('{');
+        var db=new Library{Version=0,Items=null,Groups=null,Recent=null,Pins=null,Joiner=null,Hover=false};
+        bool first=true;string key;
+        while(r.NextKey(ref first,out key)){
+            if(key=="AfterCopy")db.AfterCopy=r.ReadBool();
+            else if(key=="AutoEnter")db.AutoEnter=r.ReadBool();
+            else if(key=="Groups")db.Groups=r.ReadStringList();
+            else if(key=="H")db.H=r.ReadInt();
+            else if(key=="Hot")db.Hot=r.ReadInt();
+            else if(key=="Hover")db.Hover=r.ReadBool();
+            else if(key=="Items"){
+                if(r.TryNull())db.Items=null;
+                else{r.Expect('[');var items=new List<Entry>();bool fi=true;while(r.NextSep(ref fi,']'))items.Add(ReadEntry(r));db.Items=items;}
+            }
+            else if(key=="Joiner")db.Joiner=r.ReadString();
+            else if(key=="Pin")db.Pin=r.ReadBool();
+            else if(key=="Pins")db.Pins=r.ReadStringList();
+            else if(key=="Recent")db.Recent=r.ReadStringList();
+            else if(key=="Version")db.Version=r.ReadInt();
+            else if(key=="W")db.W=r.ReadInt();
+            else if(key=="X")db.X=r.ReadInt();
+            else if(key=="Y")db.Y=r.ReadInt();
+            else r.SkipValue();
+        }
+        if(!r.AtEnd())throw BadJson();
+        return db;
+    }
+    static void WriteStr(TextWriter w,string s){
+        if(s==null){w.Write("null");return;}
+        w.Write('"');int run=0;
+        for(int i=0;i<s.Length;i++){
+            char c=s[i];
+            if(c=='"'||c=='\\'||c<0x20){
+                if(i>run)w.Write(s.Substring(run,i-run));
+                if(c=='"')w.Write("\\\"");
+                else if(c=='\\')w.Write("\\\\");
+                else if(c=='\b')w.Write("\\b");
+                else if(c=='\f')w.Write("\\f");
+                else if(c=='\n')w.Write("\\n");
+                else if(c=='\r')w.Write("\\r");
+                else if(c=='\t')w.Write("\\t");
+                else{w.Write("\\u");w.Write(((int)c).ToString("x4",CultureInfo.InvariantCulture));}
+                run=i+1;
+            }
+        }
+        if(run==0)w.Write(s);
+        else if(run<s.Length)w.Write(s.Substring(run));
+        w.Write('"');
+    }
+    static void K(TextWriter w,string key,bool comma=true){if(comma)w.Write(',');w.Write('"');w.Write(key);w.Write("\":");}
+    static void F(TextWriter w,string key,bool v,bool comma=true){K(w,key,comma);w.Write(v?"true":"false");}
+    static void F(TextWriter w,string key,int v){K(w,key);w.Write(v.ToString(CultureInfo.InvariantCulture));}
+    static void F(TextWriter w,string key,string v,bool comma=true){K(w,key,comma);WriteStr(w,v);}
+    static void F(TextWriter w,string key,List<string> list){
+        K(w,key);
+        if(list==null){w.Write("null");return;}
+        w.Write('[');
+        for(int i=0;i<list.Count;i++){if(i>0)w.Write(',');WriteStr(w,list[i]);}
+        w.Write(']');
+    }
+    void WriteJson(TextWriter w){
+        w.Write('{');
+        F(w,"AfterCopy",AfterCopy,false);F(w,"AutoEnter",AutoEnter);F(w,"Groups",Groups);
+        F(w,"H",H);F(w,"Hot",Hot);F(w,"Hover",Hover);
+        K(w,"Items");w.Write('[');
+        if(Items!=null){
+            for(int i=0;i<Items.Count;i++){
+                if(i>0)w.Write(',');
+                var e=Items[i];
+                if(e==null){w.Write("null");continue;}
+                w.Write('{');
+                F(w,"Body",e.Body,false);F(w,"Combo",e.Combo);F(w,"Fav",e.Fav);F(w,"Group",e.Group);
+                F(w,"Id",e.Id);F(w,"Keywords",e.Keywords);F(w,"Mine",e.Mine);F(w,"Tags",e.Tags);F(w,"Title",e.Title);
+                w.Write('}');
+            }
+        }
+        w.Write(']');
+        F(w,"Joiner",Joiner);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"Recent",Recent);
+        F(w,"Version",Version);F(w,"W",W);F(w,"X",X);F(w,"Y",Y);
+        w.Write('}');
+    }
     public List<Entry> Items=new List<Entry>();
     public List<string> Recent=new List<string>(), Groups=new List<string>();
     public int X=-100000,Y,W=390,H=509,Hot=0;
@@ -86,8 +288,13 @@ public class Library {
                 var a=line.Split('|'); bool combo=line[0]=='@';
                 string name=combo?a[1]:a[0],kw=combo?a[0].Substring(1):group;
                 string tags=combo?(a.Length>3?a[3]:groupTag[kw]):(a.Length>2?a[2]:tag);
-                var e=new Entry{Title=name,Group=DefaultGroup,Keywords=kw,Tags=tags,Combo=combo,Id="builtin:"+name,
-                    Body=combo?String.Join("\r\n",a[2].Split('+').Select(s=>byTitle[s].Body)):a[1]};
+                string body=a[1];
+                if(combo){
+                    var parts=a[2].Split('+');var sb=new StringBuilder();
+                    for(int i=0;i<parts.Length;i++){if(i>0)sb.Append("\r\n");sb.Append(byTitle[parts[i]].Body);}
+                    body=sb.ToString();
+                }
+                var e=new Entry{Title=name,Group=DefaultGroup,Keywords=kw,Tags=tags,Combo=combo,Id="builtin:"+name,Body=body};
                 db.Items.Add(e);
                 byTitle[name]=e;
             }
@@ -105,8 +312,14 @@ public class Library {
     }
     public void ReplaceTag(string from,string to){
         foreach(var e in Items){
-            var labels=Entry.Split(e.Tags).Select(t=>String.Equals(t,from,StringComparison.OrdinalIgnoreCase)?to:t);
-            e.Tags=String.Join(" ",labels.Where(t=>t.Length>0).Distinct(StringComparer.OrdinalIgnoreCase));
+            var parts=Entry.Split(e.Tags);
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var outList=new List<string>(parts.Length);
+            for(int i=0;i<parts.Length;i++){
+                string t=String.Equals(parts[i],from,StringComparison.OrdinalIgnoreCase)?to:parts[i];
+                if(t.Length>0&&seen.Add(t))outList.Add(t);
+            }
+            e.Tags=String.Join(" ",outList);
         }
         var seen1=new HashSet<string>();
         var seen2=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -129,15 +342,18 @@ public class Library {
     public int RemoveGroup(string group,bool deleteItems){
         int removed=0;
         if(deleteItems){
-            var ids=new HashSet<string>(Items.Where(x=>x.Group==group).Select(x=>x.Id));
-            removed=Items.RemoveAll(x=>x.Group==group);
+            var ids=new HashSet<string>();
+            for(int i=Items.Count-1;i>=0;i--){
+                if(Items[i].Group==group){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
+            }
             if(ids.Count>0)Recent.RemoveAll(ids.Contains);
         }else{
-            var moved=Items.Where(x=>x.Group==group).ToList();
-            if(moved.Count>0){
+            bool any=false;
+            for(int i=0;i<Items.Count;i++)if(Items[i].Group==group){any=true;break;}
+            if(any){
                 if(group=="未分类")return 0;
                 AddGroup("未分类");
-                foreach(var p in moved)p.Group="未分类";
+                for(int i=0;i<Items.Count;i++)if(Items[i].Group==group)Items[i].Group="未分类";
             }
         }
         Groups.Remove(group);
@@ -147,30 +363,36 @@ public class Library {
     public int RemoveTag(string tag,bool deleteItems){
         int removed=0;
         if(deleteItems){
-            var matched=Items.Where(x=>x.Labels.Contains(tag,StringComparer.OrdinalIgnoreCase)).ToList();
-            if(matched.Count>0){
-                var set=new HashSet<Entry>(matched);
-                var ids=new HashSet<string>(matched.Select(x=>x.Id));
-                removed=Items.RemoveAll(set.Contains);
-                Recent.RemoveAll(ids.Contains);
+            var ids=new HashSet<string>();
+            for(int i=Items.Count-1;i>=0;i--){
+                if(Items[i].Labels.Contains(tag,StringComparer.OrdinalIgnoreCase)){ids.Add(Items[i].Id);Items.RemoveAt(i);removed++;}
             }
+            if(ids.Count>0)Recent.RemoveAll(ids.Contains);
         }
         ReplaceTag(tag,"");
         return removed;
     }
     public IEnumerable<Entry> Filter(int tab,HashSet<string> groups,HashSet<string> tags,string search) {
-        IEnumerable<Entry> list=Items;
-        if(tab==2)list=list.Where(x=>x.Fav);
-        else if(tab==3){
+        var keys=Entry.Split(search);
+        bool hasFilter=groups!=null&&groups.Count>0||tags!=null&&tags.Count>0;
+        var result=new List<Entry>();
+        if(tab==3){
             var byId=new Dictionary<string,Entry>(Items.Count);
             foreach(var p in Items)if(!byId.ContainsKey(p.Id))byId[p.Id]=p;
-            list=Recent.Select(id=>{Entry e;return byId.TryGetValue(id,out e)?e:null;}).Where(x=>x!=null);
+            foreach(var id in Recent){
+                Entry p;
+                if(byId.TryGetValue(id,out p)&&(!hasFilter||p.MatchFilters(groups,tags))&&(keys.Length==0||p.MatchKeys(keys)))
+                    result.Add(p);
+            }
+            return result;
         }
-        else if(tab==4)list=list.Where(x=>x.Mine);
-        var keys=Entry.Split(search);
-        if(groups!=null&&groups.Count>0||tags!=null&&tags.Count>0)
-            list=list.Where(p=>p.MatchFilters(groups,tags));
-        return keys.Length==0?list:list.Where(p=>p.MatchKeys(keys));
+        foreach(var p in Items){
+            if(tab==2&&!p.Fav||tab==4&&!p.Mine)continue;
+            if(hasFilter&&!p.MatchFilters(groups,tags))continue;
+            if(keys.Length>0&&!p.MatchKeys(keys))continue;
+            result.Add(p);
+        }
+        return result;
     }
     public int Merge(Library other) {
         int n=0;
@@ -183,8 +405,7 @@ public class Library {
         return n;
     }
     public static Library Read(string path) {
-        Library db;
-        using(var s=File.OpenRead(path))db=(Library)JsonCodec.ReadObject(s);
+        Library db=ParseJson(File.ReadAllText(path,Encoding.UTF8));
         if(db==null||db.Version!=2||db.Items==null||db.Groups==null||db.Recent==null)throw new InvalidDataException("不是 Leitschm 词库。");
         if(db.Groups.Any(g=>String.IsNullOrWhiteSpace(g)))throw new InvalidDataException("分组名称为空。");
         db.Groups=db.Groups.Distinct().ToList();
@@ -193,8 +414,14 @@ public class Library {
             if(e==null||String.IsNullOrWhiteSpace(e.Title)||String.IsNullOrWhiteSpace(e.Id)||!ids.Add(e.Id)||String.IsNullOrWhiteSpace(e.Body)||String.IsNullOrWhiteSpace(e.Group))throw new InvalidDataException("提示词内容不完整或编号重复。");
             db.AddGroup(e.Group); e.Tags=e.Tags??"";e.Body=Entry.Lines(e.Body);
         }
-        db.Recent=db.Recent.Where(id=>id!=null&&ids.Contains(id)).Distinct().Take(40).ToList();
-        db.Pins=(db.Pins??StandardPins()).Where(x=>x!=null&&x.Length>1).Distinct().Take(10).ToList();
+        var recent=new List<string>();
+        var seenRecent=new HashSet<string>();
+        foreach(var id in db.Recent)if(id!=null&&ids.Contains(id)&&seenRecent.Add(id)&&recent.Count<40)recent.Add(id);
+        db.Recent=recent;
+        var pins=new List<string>();
+        var seenPins=new HashSet<string>();
+        foreach(var x in db.Pins??StandardPins())if(x!=null&&x.Length>1&&seenPins.Add(x)&&pins.Count<10)pins.Add(x);
+        db.Pins=pins;
         if(db.Hot<0||db.Hot>3)db.Hot=0;
         if(db.Joiner==null)db.Joiner="\r\n";
         return db;
@@ -202,8 +429,9 @@ public class Library {
     public void Save(string path,bool backup) {
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
-            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                JsonCodec.WriteObject(stream,this);stream.Flush(true);
+            using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            using(var writer=new StreamWriter(stream,Utf8NoBom)){
+                WriteJson(writer);writer.Flush();stream.Flush(true);
             }
             if(File.Exists(path))File.Replace(tmp,path,backup?path+".bak":null);
             else File.Move(tmp,path);

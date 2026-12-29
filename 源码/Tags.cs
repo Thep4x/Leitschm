@@ -56,18 +56,23 @@ class FilterButton:Button {
 }
 class PinDialog:Classic {
     public List<string> Result;
+    readonly string[] keys;
+    readonly CheckedListBox ls;
+    readonly Label count;
     public PinDialog(string[] choices,List<string> selected):base("快捷常驻标签",304,356){
-        var keys=selected.Intersect(choices).Union(choices).ToArray();
-        var ls=Put(new CheckedListBox{CheckOnClick=true,IntegralHeight=false},12,39,280,260);
+        keys=selected.Intersect(choices).Union(choices).ToArray();
+        ls=Put(new CheckedListBox{CheckOnClick=true,IntegralHeight=false},12,39,280,260);
         foreach(string k in keys)ls.Items.Add((k[0]=='1'?"一级    ":"二级    ")+k.Substring(1),selected.Contains(k));
-        var count=Lab(ls.CheckedItems.Count+" / 10",14,312,80,28);
-        ls.ItemCheck+=(o,e)=>{
-            if(e.NewValue==CheckState.Checked&&ls.CheckedItems.Count>=10)e.NewValue=CheckState.Unchecked;
-            count.Text=(ls.CheckedItems.Count+(e.NewValue==e.CurrentValue?0:e.NewValue==CheckState.Checked?1:-1))+" / 10";
-        };
-        Btn("确定",122,312,82,28,()=>{Result=ls.CheckedIndices.Cast<int>().Select(i=>keys[i]).Take(10).ToList();DialogResult=DialogResult.OK;});
-        Btn("取消",210,312,82,28,()=>Close());
+        count=Lab(ls.CheckedItems.Count+" / 10",14,312,80,28);
+        ls.ItemCheck+=OnItemCheck;
+        Btn("确定",122,312,82,28,Accept);
+        Btn("取消",210,312,82,28,Close);
     }
+    void OnItemCheck(object o,ItemCheckEventArgs e){
+        if(e.NewValue==CheckState.Checked&&ls.CheckedItems.Count>=10)e.NewValue=CheckState.Unchecked;
+        count.Text=(ls.CheckedItems.Count+(e.NewValue==e.CurrentValue?0:e.NewValue==CheckState.Checked?1:-1))+" / 10";
+    }
+    void Accept(){Result=ls.CheckedIndices.Cast<int>().Select(i=>keys[i]).Take(10).ToList();DialogResult=DialogResult.OK;}
 }
 public partial class Window {
     Panel strip;
@@ -98,16 +103,19 @@ public partial class Window {
                 new BackgroundClick(b);
                 b.NaturalWidth=TextRenderer.MeasureText(name,Font).Width+U(12);
                 tips.SetToolTip(b,(first?"一级 · ":"二级 · ")+name);
-                b.Click+=(s,e)=>{
-                    var box=first?groups:tags;
-                    var set=first?firstFilters:secondFilters;
-                    if(!set.Remove(name))set.Add(name);
-                    busy=true;SyncBox(box,set,!first);busy=false;RefreshList(null);
-                };
+                b.Click+=OnFilterButtonClick;
                 strip.Controls.Add(b);
             }
         }finally{strip.ResumeLayout(false);}
         StyleStrip();LayoutStrip();
+    }
+    void OnFilterButtonClick(object s,EventArgs e){
+        string k=(string)((Control)s).Tag;
+        bool first=k[0]=='1';string name=k.Substring(1);
+        var box=first?groups:tags;
+        var set=first?firstFilters:secondFilters;
+        if(!set.Remove(name))set.Add(name);
+        busy=true;SyncBox(box,set,!first);busy=false;RefreshList(null);
     }
     void StyleStrip(){
         foreach(FilterButton b in strip.Controls){
@@ -126,34 +134,44 @@ public partial class Window {
         return -1;
     }
     void SyncBox(ComboBox box,HashSet<string> set,bool ignoreCase){
-        set.RemoveWhere(t=>FindBoxIndex(box,t,ignoreCase)<1);
+        if(set.Count>0){
+            var drop=new List<string>();
+            foreach(string t in set)if(FindBoxIndex(box,t,ignoreCase)<1)drop.Add(t);
+            foreach(string t in drop)set.Remove(t);
+        }
         box.SelectedIndex=set.Count==0?0:FindBoxIndex(box,set.First(),ignoreCase);
         box.Invalidate();
     }
     void InitFilter(ComboBox box,HashSet<string> set){
+        box.Tag=set;
         box.DrawMode=DrawMode.OwnerDrawFixed;box.ItemHeight=U(16);
-        box.DrawItem+=(sender,e)=>{
-            bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
-            string title=e.Index<0||e.Index>=box.Items.Count?"所有":box.Items[e.Index].ToString();
-            bool on=field?set.Count>0:(e.State&DrawItemState.Selected)!=0;
-            if(field&&set.Count>1)title="已选 "+set.Count+" 项";
-            else if(!field&&set.Count>1&&e.Index>0&&set.Contains(title))title="✓ "+title;
-            e.Graphics.FillRectangle(on?Brushes.Navy:Brushes.White,e.Bounds);
-            TextRenderer.DrawText(e.Graphics,title,Font,e.Bounds,on?Color.White:Color.Black,
-                TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-        };
-        Action change=()=>{
-            if(busy)return;
-            string pickedItem=box.SelectedIndex>0?(string)box.SelectedItem:null;
-            if(pickedItem==null&&set.Count==0)return;
-            if(pickedItem!=null&&set.Count==1&&set.Contains(pickedItem))return;
-            set.Clear();
-            if(pickedItem!=null)set.Add(pickedItem);
-            box.Invalidate();RefreshList(null);
-        };
-        box.SelectedIndexChanged+=(o,e)=>change();
-        box.SelectionChangeCommitted+=(o,e)=>{if(set.Count>1)change();};
+        box.DrawItem+=OnFilterDrawItem;
+        box.SelectedIndexChanged+=OnFilterSelectedIndexChanged;
+        box.SelectionChangeCommitted+=OnFilterCommitted;
     }
+    void OnFilterDrawItem(object sender,DrawItemEventArgs e){
+        var box=(ComboBox)sender;var set=(HashSet<string>)box.Tag;
+        bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
+        string title=e.Index<0||e.Index>=box.Items.Count?"所有":box.Items[e.Index].ToString();
+        bool on=field?set.Count>0:(e.State&DrawItemState.Selected)!=0;
+        if(field&&set.Count>1)title="已选 "+set.Count+" 项";
+        else if(!field&&set.Count>1&&e.Index>0&&set.Contains(title))title="✓ "+title;
+        e.Graphics.FillRectangle(on?Brushes.Navy:Brushes.White,e.Bounds);
+        TextRenderer.DrawText(e.Graphics,title,Font,e.Bounds,on?Color.White:Color.Black,
+            TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
+    }
+    void ApplyFilterBox(ComboBox box){
+        if(busy)return;
+        var set=(HashSet<string>)box.Tag;
+        string pickedItem=box.SelectedIndex>0?(string)box.SelectedItem:null;
+        if(pickedItem==null&&set.Count==0)return;
+        if(pickedItem!=null&&set.Count==1&&set.Contains(pickedItem))return;
+        set.Clear();
+        if(pickedItem!=null)set.Add(pickedItem);
+        box.Invalidate();RefreshList(null);
+    }
+    void OnFilterSelectedIndexChanged(object o,EventArgs e){ApplyFilterBox((ComboBox)o);}
+    void OnFilterCommitted(object o,EventArgs e){var box=(ComboBox)o;if(((HashSet<string>)box.Tag).Count>1)ApplyFilterBox(box);}
     IEnumerable<Entry> Results(){
         return db.Filter(view,firstFilters,secondFilters,search.Text);
     }

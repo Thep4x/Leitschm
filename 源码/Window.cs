@@ -48,7 +48,9 @@ public partial class Window:Classic {
     bool starLit;
     string Group {get{return groups.SelectedIndex>0?(string)groups.SelectedItem:null;}}
     string SelectedTag {get{return tags.SelectedIndex>0?(string)tags.SelectedItem:null;}}
-    string[] AllTags {get{return db.AllTags();}}
+    string[] allTags;
+    string[] AllTags {get{return allTags??(allTags=db.AllTags());}}
+    void InvalidateTags(){allTags=null;}
     public Window(Library data,bool test=false):base("Leitschm",390,520,true) {
         db=data; StartPosition=FormStartPosition.Manual;TopMost=db.Pin;
         MinimumSize=new Size(U(370),U(410));
@@ -58,7 +60,7 @@ public partial class Window:Classic {
         add.Image=ActionIcons.New;add.AccessibleName="新增";
         var star=starButton=Btn("",41,32,30,25,()=>Favorite(StarTarget));
         star.AccessibleName="收藏";tips.SetToolTip(star,"收藏  Ctrl+D");
-        star.Paint+=(o,e)=>Glyph.Draw(e.Graphics,star.ClientRectangle,true,starLit,false);
+        star.Paint+=OnStarPaint;
         Btn("标签管理",77,32,80,25,Manage);
         optionsButton=Btn("选项 ▾",160,32,70,25,Options);
         pinned=Put(new CheckBox{Text="置顶",Checked=db.Pin},328,33,54,24);pinned.Anchor=AnchorStyles.Right|AnchorStyles.Top;
@@ -73,7 +75,8 @@ public partial class Window:Classic {
         reset.Anchor=groups.Anchor=tags.Anchor=AnchorStyles.Right|AnchorStyles.Top;
         string[] names={"快捷","全部","收藏","最近","我的"};
         for(int i=0;i<5;i++){
-            int idx=i;tabs[i]=Btn(names[i],8+i*58,95,58,25,()=>Tab(idx));
+            var tb=Put(new Button{Text=names[i],Tag=i,BackColor=Silver,UseVisualStyleBackColor=false,FlatStyle=FlatStyle.Standard,UseMnemonic=false},8+i*58,95,58,25);
+            tb.Click+=OnTabClick;tabs[i]=tb;
         }
         count=Lab("",320,95,62,25);count.TextAlign=ContentAlignment.MiddleRight;count.Anchor=reset.Anchor;
         list=Put(new SmoothListBox{IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=U(24),BorderStyle=BorderStyle.Fixed3D,OpenCell=OpenTagCell},8,122,374,225);
@@ -126,6 +129,8 @@ public partial class Window:Classic {
         Reload(false,null,false);Tab(0);
         Shown+=(o,e)=>{if(ContainsFocus)search.Focus();};
     }
+    void OnStarPaint(object o,PaintEventArgs e){Glyph.Draw(e.Graphics,starButton.ClientRectangle,true,starLit,false);}
+    void OnTabClick(object o,EventArgs e){Tab((int)((Control)o).Tag);}
     void UpdateSendTip(){
         send.AccessibleName=db.AutoEnter?"发送":"写入";
         tips.SetToolTip(send,db.AutoEnter?"写入后按 Enter，已有草稿也可能一起发送":"写入刚才的输入框，不按回车");
@@ -239,7 +244,7 @@ public partial class Window:Classic {
         starButton.Enabled=p!=null;starButton.Invalidate();
     }
     void Reload(bool keepFilters,Entry current,bool refresh=true){
-        busy=true;
+        busy=true;InvalidateTags();
         groups.Items.Clear();tags.Items.Clear();
         groups.Items.Add("所有");groups.Items.AddRange(db.Groups.ToArray());
         tags.Items.Add("所有");tags.Items.Add(Library.ComboTag);tags.Items.AddRange(AllTags);
@@ -369,7 +374,7 @@ public partial class Window:Classic {
         return base.ProcessCmdKey(ref m,key);
     }
     protected override void Dispose(bool disposing){
-        if(disposing){closing=true;ClearPendingClipboardRestore();StopTargetTracking();Watch();tips.Dispose();notice.Dispose();delay.Dispose();fallback.Dispose();}
+        if(disposing){closing=true;ClearPendingClipboardRestore();StopTargetTracking();Watch();tips.Dispose();notice.Dispose();delay.Dispose();idleTrim.Dispose();fallback.Dispose();}
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e){

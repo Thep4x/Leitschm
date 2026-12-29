@@ -11,22 +11,21 @@ class TagPicker:ToolStripDropDown {
     readonly CheckedListBox checks;
     readonly Label title;
     readonly Action<string> commit;
+    readonly string caption;
     static int U(int v){return Classic.U(v);}
     public TagPicker(Entry p,bool first,string[] values,Action<string> commit){
         this.commit=commit;
         Font=Classic.Ui;Padding=Padding.Empty;AutoSize=false;
         int w=U(216),h=U(20)*Math.Min(9,Math.Max(2,values.Length));
         var panel=new Panel{Font=Font,BackColor=Classic.Silver,BorderStyle=BorderStyle.Fixed3D,Size=new Size(w,h+U(64))};
-        title=new Label{Text=(first?"一级标签":"二级标签（多选）")+" · "+p.Title,
+        caption=(first?"一级标签":"二级标签（多选）")+" · "+p.Title;
+        title=new Label{Text=caption,
             ForeColor=Classic.Navy,UseMnemonic=false,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
         title.SetBounds(U(5),U(2),w-U(12),U(22));
         if(first){
             choices=new ListBox();
             choices.Items.AddRange(values);choices.SelectedItem=p.Group;
-            choices.MouseUp+=(s,e)=>{
-                int i=choices.IndexFromPoint(e.Location);
-                if(e.Button==MouseButtons.Left&&i>=0&&i<choices.Items.Count&&i==choices.SelectedIndex)Apply((string)choices.Items[i]);
-            };
+            choices.MouseUp+=OnChoicesMouseUp;
         }else{
             checks=new CheckedListBox{CheckOnClick=true};
             choices=checks;
@@ -39,16 +38,21 @@ class TagPicker:ToolStripDropDown {
         add.SetBounds(U(5),h+U(30),U(32),U(24));
         extra=new TextBox{AccessibleName=first?"新增一级标签":"新增二级标签"};
         extra.SetBounds(U(38),h+U(31),U(109),U(24));
-        string caption=title.Text;
-        extra.TextChanged+=(s,e)=>{title.Text=caption;title.ForeColor=Classic.Navy;};
+        extra.TextChanged+=OnExtraChanged;
         var ok=new Button{Text="应用",BackColor=Classic.Silver};
         ok.SetBounds(U(151),h+U(29),U(57),U(26));
-        ok.Click+=(s,e)=>AcceptSelection();
+        ok.Click+=OnOkClick;
         panel.Controls.AddRange(new Control[]{title,choices,add,extra,ok});
         var host=new ToolStripControlHost(panel){AutoSize=false,Margin=Padding.Empty,Padding=Padding.Empty,Size=panel.Size};
         Items.Add(host);Size=panel.Size;
-        Opened+=(s,e)=>choices.Focus();
     }
+    protected override void OnOpened(EventArgs e){base.OnOpened(e);choices.Focus();}
+    void OnChoicesMouseUp(object s,MouseEventArgs e){
+        int i=choices.IndexFromPoint(e.Location);
+        if(e.Button==MouseButtons.Left&&i>=0&&i<choices.Items.Count&&i==choices.SelectedIndex)Apply((string)choices.Items[i]);
+    }
+    void OnExtraChanged(object s,EventArgs e){title.Text=caption;title.ForeColor=Classic.Navy;}
+    void OnOkClick(object s,EventArgs e){AcceptSelection();}
     void Apply(string value){
         Close();
         commit(value);
@@ -125,11 +129,12 @@ public partial class Window {
         if(!db.Items.Contains(p)||value==(first?p.Group:p.Tags))return;
         string group=p.Group,tagsBefore=p.Tags;
         bool mine=p.Mine,wasDirty=dirty,newGroup=first&&!db.Groups.Contains(value);
-        if(first){p.Group=value;db.AddGroup(value);}else p.Tags=value;
+        if(first){p.Group=value;db.AddGroup(value);}else{p.Tags=value;InvalidateTags();}
         p.Mine=true;
         if(!Persist()){
             p.Group=group;p.Tags=tagsBefore;p.Mine=mine;
             if(newGroup)db.Groups.Remove(value);
+            if(!first)InvalidateTags();
             dirty=wasDirty;
             return;
         }

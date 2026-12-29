@@ -16,6 +16,7 @@ public partial class Window {
     [DllImport("user32.dll")]static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string id);
     [DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,uint id,IntPtr w,IntPtr l);
+    [DllImport("kernel32.dll")]static extern bool SetProcessWorkingSetSize(IntPtr process,IntPtr min,IntPtr max);
     public static readonly string DataFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Leitschm.json");
     static string InstanceName(){
         uint n=2166136261;foreach(var c in DataFile.ToUpperInvariant()){n=unchecked((n^c)*16777619);}
@@ -27,6 +28,7 @@ public partial class Window {
     static readonly string[] Joiners={"\r\n","\r\n\r\n"," ",""};
     static readonly string[] JoinNames={"换行","空一行","空格","连续"};
     Timer delay=new Timer{Interval=550};
+    Timer idleTrim=new Timer{Interval=12000};
     Rail rail;
     NotifyIcon tray;
     bool closing,registered,dirty,suspended;
@@ -44,18 +46,31 @@ public partial class Window {
         int x=Clamp(Left,a.Left,a.Right-Width),y=Clamp(Top,a.Top,a.Bottom-Height);
         if(x!=Left||y!=Top)Location=new Point(x,y);
     }
+    internal Rail EnsureRail(){
+        if(rail!=null||closing)return rail;
+        rail=new Rail{ByHover=db.Hover};
+        rail.BeforeActivate=()=>RememberTarget(GetForegroundWindow());
+        rail.Wake+=HoverPanel;
+        rail.Placed+=PlaceFromButton;
+        rail.ContextMenu=TrayMenu(false);
+        rail.FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;rail.Hide();}};
+        return rail;
+    }
+    internal void TrimMemory(){
+        idleTrim.Stop();
+        if(Visible||closing||IsDisposed)return;
+        if(sending||pendingRestore!=null){idleTrim.Start();return;}
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        SetProcessWorkingSetSize(GetCurrentProcess(),(IntPtr)(-1),(IntPtr)(-1));
+    }
     void StartShell(){
         var a=Screen.FromPoint(Cursor.Position).WorkingArea;
         Size=new Size(U(Clamp(db.W,370,3000)),U(Clamp(db.H,410,3000)));
         Location=db.X==-100000?new Point(a.Right-Width-U(18),a.Bottom-Height-U(18)):new Point(db.X,db.Y);
         Fit();
-        rail=new Rail{ByHover=db.Hover};
-        rail.BeforeActivate=()=>RememberTarget(GetForegroundWindow());
-        rail.Wake+=HoverPanel;
-        var railHandle=rail.Handle;
-        rail.Placed+=PlaceFromButton;
-        rail.ContextMenu=TrayMenu(false);
-        rail.FormClosing+=(s,e)=>{if(!closing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;rail.Hide();}};
         tray=new NotifyIcon{Icon=Icon,Text="Leitschm",Visible=true};
         tray.ContextMenu=TrayMenu(true);
         tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)OpenPanel();};
@@ -67,13 +82,21 @@ public partial class Window {
             if(y!=Top)Top=y;
             Fit();Remember();
         };
-        fallback.Tick+=Poll;VisibleChanged+=(s,e)=>{if(!closing)Watch();};
+        fallback.Tick+=Poll;
+        idleTrim.Tick+=(s,e)=>TrimMemory();
+        VisibleChanged+=(s,e)=>{
+            if(closing)return;
+            Watch();
+            if(Visible)idleTrim.Stop();
+            else{idleTrim.Stop();idleTrim.Start();}
+        };
         delay.Tick+=(s,e)=>{delay.Stop();if(dirty)Persist();};
         Shown+=(s,e)=>{SetHot();StartTargetTracking();};
         FormClosing+=(s,e)=>{
             bool userClose=e.CloseReason==CloseReason.UserClosing;
             if(!closing&&userClose){e.Cancel=true;Hide();return;}
             closing=true;
+            idleTrim.Stop();
             FlushPendingClipboardRestore();
             if(dirty&&!Persist(!userClose)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
             StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
@@ -105,7 +128,7 @@ public partial class Window {
     void HoverPanel(){
         if(closing||suspended)return;
         RememberTarget(GetForegroundWindow());
-        rail.Hide();Fit();hovering=true;
+        if(rail!=null)rail.Hide();Fit();hovering=true;
         try{Show();SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,0x13);}finally{hovering=false;}
         passiveOpen=true;
     }
@@ -124,18 +147,20 @@ public partial class Window {
     }
     bool passiveOpen;
     protected override void Collapse(){
-        if(suspended||closing||rail==null)return;
+        if(suspended||closing||tray==null)return;
+        var r=EnsureRail();if(r==null)return;
         passiveOpen=false;
-        rail.Location=ButtonPosition(Screen.FromRectangle(Bounds).WorkingArea);
-        rail.BlockHover=rail.Bounds.Contains(Cursor.Position);
-        suspended=true;Hide();rail.Show();suspended=false;
+        r.Location=ButtonPosition(Screen.FromRectangle(Bounds).WorkingArea);
+        r.BlockHover=r.Bounds.Contains(Cursor.Position);
+        suspended=true;Hide();r.Show();suspended=false;
     }
     Point? draggedPosition;
-    Point RailOffset {get{return new Point(mini.Left-(rail.Width-mini.Width)/2,mini.Top-(rail.Height-mini.Height)/2);}}
+    Point RailOffset {get{var sz=Rail.ButtonSize;return new Point(mini.Left-(sz.Width-mini.Width)/2,mini.Top-(sz.Height-mini.Height)/2);}}
     Point ButtonPosition(Rectangle a){
-        int x=Left<=a.Left?a.Left:Right>=a.Right?a.Right-rail.Width:Left+RailOffset.X;
+        var sz=Rail.ButtonSize;
+        int x=Left<=a.Left?a.Left:Right>=a.Right?a.Right-sz.Width:Left+RailOffset.X;
         var p=draggedPosition??new Point(x,Top+RailOffset.Y);
-        return new Point(Clamp(p.X,a.Left,a.Right-rail.Width),Clamp(p.Y,a.Top,a.Bottom-rail.Height));
+        return new Point(Clamp(p.X,a.Left,a.Right-sz.Width),Clamp(p.Y,a.Top,a.Bottom-sz.Height));
     }
     void PlaceFromButton(){
         var a=Screen.FromRectangle(rail.Bounds).WorkingArea;
@@ -152,22 +177,25 @@ public partial class Window {
         }
         closing=true;Close();
     }
-    T Suspend<T>(Func<T> action){
-        bool before=suspended;suspended=true;
-        try{return action();}finally{suspended=before;}
-    }
-    void Suspend(Action action){Suspend(()=>{action();return 0;});}
     void DeferDispose(IDisposable d){
         if(!IsDisposed&&IsHandleCreated)BeginInvoke((Action)d.Dispose);
         else d.Dispose();
     }
-    DialogResult OpenDialog(Form d){return Suspend(()=>d.ShowDialog(this));}
-    bool Ask(string msg){return Suspend(()=>Confirm(this,msg));}
-    void Warn(string msg){Suspend(()=>MessageBox.Show(this,msg,"Leitschm",MessageBoxButtons.OK,MessageBoxIcon.Exclamation));}
+    DialogResult OpenDialog(Form d){
+        bool before=suspended;suspended=true;
+        try{return d.ShowDialog(this);}finally{suspended=before;}
+    }
+    bool Ask(string msg){
+        bool before=suspended;suspended=true;
+        try{return Confirm(this,msg);}finally{suspended=before;}
+    }
+    void Warn(string msg){
+        bool before=suspended;suspended=true;
+        try{MessageBox.Show(this,msg,"Leitschm",MessageBoxButtons.OK,MessageBoxIcon.Exclamation);}finally{suspended=before;}
+    }
     void Popup(ContextMenu m,Control c,Point p){
-        Suspend(()=>{
-            try{m.Show(c,p);}finally{DeferDispose(m);}
-        });
+        bool before=suspended;suspended=true;
+        try{m.Show(c,p);}finally{DeferDispose(m);suspended=before;}
     }
     ContextMenu TrayMenu(bool canCollapse){
         var m=new ContextMenu();m.MenuItems.Add("打开 Leitschm",(s,e)=>OpenPanel());
@@ -176,28 +204,32 @@ public partial class Window {
         m.MenuItems.Add("退出",(s,e)=>Quit());
         return m;
     }
+    void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;Persist();}
+    void OnToggleAutoEnter(object s,EventArgs e){db.AutoEnter=!db.AutoEnter;UpdateSendTip();Persist();}
+    void OnPickHotKey(object s,EventArgs e){
+        int i=(int)((MenuItem)s).Tag,old=db.Hot;
+        db.Hot=i;SetHot();
+        if(i!=3&&!registered){db.Hot=old;SetHot();Say("快捷键不可用");}
+        else Persist();
+    }
+    void OnPickJoiner(object s,EventArgs e){
+        string v=(string)((MenuItem)s).Tag;
+        if(db.Joiner==v)return;
+        db.Joiner=v;if(picked.Count>1)RefreshBody();Persist();
+    }
     void Options(){
         var m=new ContextMenu();
-        Action<string,bool,Action> option=(label,on,change)=>{
-            var item=m.MenuItems.Add(label,(s,e)=>{change();Persist();});item.Checked=on;
-        };
-        option("复制后收起",db.AfterCopy,()=>db.AfterCopy=!db.AfterCopy);
-        option("写入后自动按回车",db.AutoEnter,()=>{db.AutoEnter=!db.AutoEnter;UpdateSendTip();});
+        m.MenuItems.Add("复制后收起",OnToggleAfterCopy).Checked=db.AfterCopy;
+        m.MenuItems.Add("写入后自动按回车",OnToggleAutoEnter).Checked=db.AutoEnter;
         var hk=m.MenuItems.Add("唤出快捷键");
         for(int j=0;j<HotNames.Length;j++){
-            int i=j;hk.MenuItems.Add(HotNames[i],(s,e)=>{
-                int old=db.Hot;db.Hot=i;SetHot();
-                if(i!=3&&!registered){db.Hot=old;SetHot();Say("快捷键不可用");}
-                else Persist();
-            }).Checked=db.Hot==i;
+            var item=new MenuItem(HotNames[j],OnPickHotKey){Tag=j,Checked=db.Hot==j};
+            hk.MenuItems.Add(item);
         }
         var join=m.MenuItems.Add("组合分隔");
         for(int j=0;j<Joiners.Length;j++){
-            string v=Joiners[j];
-            join.MenuItems.Add(JoinNames[j],(s,e)=>{
-                if(db.Joiner==v)return;
-                db.Joiner=v;if(picked.Count>1)RefreshBody();Persist();
-            }).Checked=db.Joiner==v;
+            var item=new MenuItem(JoinNames[j],OnPickJoiner){Tag=Joiners[j],Checked=db.Joiner==Joiners[j]};
+            join.MenuItems.Add(item);
         }
         m.MenuItems.Add("-");
         m.MenuItems.Add("导入合并…",(s,e)=>Transfer(false));
@@ -206,7 +238,8 @@ public partial class Window {
         Popup(m,optionsButton,new Point(0,optionsButton.Height));
     }
     void Transfer(bool export){
-        Suspend(()=>{
+        bool before=suspended;suspended=true;
+        try{
             using(FileDialog d=export?(FileDialog)new SaveFileDialog():new OpenFileDialog()){
                 d.Filter="Leitschm 词库|*.json|全部文件|*.*";d.RestoreDirectory=true;
                 if(export)d.FileName="Leitschm-"+DateTime.Now.ToString("yyyyMMdd")+".json";
@@ -225,7 +258,7 @@ public partial class Window {
                     }
                 }catch(Exception ex){Warn(ex.Message);}
             }
-        });
+        }finally{suspended=before;}
     }
     [STAThread]public static int Main(string[] args){
         Init();

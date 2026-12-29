@@ -63,7 +63,7 @@ try{
         }
     }finally{$writer.Dispose()}
     $options+="/resource:$icons,icons"
-    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32manifest:app.manifest /win32icon:Leitschm.ico @options /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Runtime.Serialization.dll "/resource:$packed,phrases" *.cs
+    & $csc /nologo /target:winexe /platform:anycpu32bitpreferred /optimize+ /codepage:65001 /win32manifest:app.manifest /win32icon:Leitschm.ico @options /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$packed,phrases" *.cs
     if($LASTEXITCODE -ne 0){throw "Build failed"}
 }finally{Remove-Item -LiteralPath $packed,$icons,$ico -Force -ErrorAction SilentlyContinue}
 if($Check){
