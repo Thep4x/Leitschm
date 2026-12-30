@@ -383,11 +383,47 @@ public partial class Window {
             Check(copied==f.Current.Body,"explicit list selection wins");
             f.search.Text=db.Items[0].Title;f.search.Text=db.Items[1].Title;
             Check(f.list.Items.Count==1&&f.list.Items[0]==db.Items[1],"same count different rows");
-            f.Tab(0);f.search.Text="调";int qBefore=f.quick.Count;
-            f.search.Text="调试";Check(f.quick.Count==qBefore&&qBefore>1,"quick same-items reuse");
-            f.search.Text=db.Items[1].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[1],"quick updates on count change");
-            f.search.Text=db.Items[2].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[2],"quick updates on same count different item");
+            f.Tab(0);f.search.Text="调";int qBefore=f.quick.Count,layoutsBefore=f.quick.LayoutCount;
+            f.search.Text="调试";Check(f.quick.Count==qBefore&&qBefore>1&&f.quick.LayoutCount==layoutsBefore,"quick same-items reuse skips layout");
+            f.search.Text=db.Items[1].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[1]&&f.quick.LayoutCount==layoutsBefore+1,"quick updates on count change");
+            f.search.Text=db.Items[2].Title;Check(f.quick.Count==1&&f.quick[0]==db.Items[2]&&f.quick.LayoutCount==layoutsBefore+2,"quick updates on same count different item");
             f.search.Clear();
+
+            // QuickPanel tooltip reflects live/parked drafts and truncates long bodies.
+            f.ClearSelection();
+            Check(f.quick.TipFor(0)=="[未保存] 保留的草稿","quick tip existing parked draft");
+            var tipEntry=f.quick[1];
+            Check(f.quick.TipFor(1)==tipEntry.Body,"quick tip default body");
+            f.Toggle(tipEntry);f.preview.Text="草稿预览内容";
+            Check(f.quick.TipFor(1)=="[未保存] 草稿预览内容","quick tip active draft");
+            f.Toggle(tipEntry);
+            Check(f.quick.TipFor(1)=="[未保存] 草稿预览内容","quick tip parked draft");
+            f.drafts.Remove(tipEntry);
+            string longBody=new String('长',300);
+            string savedBody=tipEntry.Body;
+            tipEntry.Body=longBody;
+            string longTip=f.quick.TipFor(1);
+            Check(longTip.EndsWith("…")&&longTip.Length<=241,"quick tip truncates long body");
+            tipEntry.Body="1\n2\n3\n4\n5\n6\n7\n8\n9\n10";
+            string multiLineTip=f.quick.TipFor(1);
+            Check(multiLineTip.EndsWith("…")&&!multiLineTip.Contains("9"),"quick tip truncates excess lines");
+            tipEntry.Body=savedBody;
+
+            // Settings toggles debounce saves and preserve .bak from last content mutation.
+            string bakBefore=null;
+            db.Save(DataFile,false);
+            var bakEntry=db.Items[0];string origBakBody=bakEntry.Body;
+            bakEntry.Body=origBakBody+"-更新";
+            Check(f.Persist(),"content persist writes bak");
+            bakBefore=File.ReadAllText(DataFile+".bak",Encoding.UTF8);
+            Check(Library.Read(DataFile+".bak").Items[0].Body==origBakBody,"content persist captured old body in bak");
+            f.dirty=false;f.delay.Stop();
+            f.OnToggleAfterCopy(f,EventArgs.Empty);
+            Check(f.dirty&&f.delay.Enabled,"setting toggle defers save");
+            f.OnDelayTick(null,EventArgs.Empty);
+            Check(!f.dirty&&Library.Read(DataFile).AfterCopy==db.AfterCopy,"deferred setting flushed to main file");
+            Check(File.ReadAllText(DataFile+".bak",Encoding.UTF8)==bakBefore,"routine state save preserves bak");
+            bakEntry.Body=origBakBody;db.AfterCopy=false;
 
             int writes=0;
             f.TestPersistHook=delegate{writes++;return true;};
@@ -412,11 +448,19 @@ public partial class Window {
             ide.SetData("vscode-editor-data",false,new MemoryStream(new byte[]{123,125}));
             ide.SetData("text/plain",false,"int x=1;");
             using(var snap=CaptureClipboard(ide))Check(snap!=null&&snap.Text=="int x=1;","VS Code clipboard can be backed up");
-            var web=new DataObject();
-            web.SetData(DataFormats.UnicodeText,false,"链接文本");
-            web.SetData("Chromium Web Custom MIME Data Format",false,new MemoryStream(new byte[]{1}));
-            web.SetData("EnterpriseDataProtectionId",false,"corp");
-            using(var snap=CaptureClipboard(web))Check(snap!=null&&snap.Text=="链接文本","browser clipboard can be backed up");
+            var browser=new DataObject();
+            browser.SetData(DataFormats.UnicodeText,false,"链接文本");
+            browser.SetData("Chromium internal source URL",false,"https://example.com");
+            browser.SetData("text/plain;charset=utf-8",false,new MemoryStream(Encoding.UTF8.GetBytes("链接文本")));
+            using(var snap=CaptureClipboard(browser))Check(snap!=null&&snap.Text=="链接文本","standard browser clipboard can be backed up");
+            var webCustom=new DataObject();
+            webCustom.SetData(DataFormats.UnicodeText,false,"Notion块");
+            webCustom.SetData("Chromium Web Custom MIME Data Format",false,new MemoryStream(new byte[]{1}));
+            Check(CaptureClipboard(webCustom)==null,"web app custom MIME clipboard stays protected");
+            var edp=new DataObject();
+            edp.SetData(DataFormats.UnicodeText,false,"机密文本");
+            edp.SetData("EnterpriseDataProtectionId",false,"corp.example.com");
+            Check(CaptureClipboard(edp)==null,"enterprise DLP clipboard stays protected");
             var ole=new DataObject();
             ole.SetData(DataFormats.UnicodeText,false,"A1");
             ole.SetData("XML Spreadsheet",false,"<Workbook/>");
@@ -542,13 +586,14 @@ public partial class Window {
                 f.firstFilters.Add("所有");f.SyncBox(f.groups,f.firstFilters,false);
                 Check(f.groups.SelectedIndex>0&&f.Group=="所有","sync literal all");
                 f.db.Groups.Remove("所有");f.ResetFilters();
-                // Regression: Up/Down in search on Quick tab must not select hidden list item.
-                f.Tab(0);f.search.Focus();
+                // Regression: Up/Down in search on Quick tab navigates Quick chips without selecting hidden list item.
+                f.Tab(0);f.ActiveControl=f.search;
                 Message km=new Message();
-                Check(!f.ProcessCmdKey(ref km,Keys.Down)&&f.list.SelectedIndex==-1,"quick arrow ignored");
-                // Regression: Esc clears non-empty search before collapsing; Enter copies first Quick match (without touching clipboard in --test).
+                Check(f.ProcessCmdKey(ref km,Keys.Down)&&f.list.SelectedIndex==-1&&f.quick.FocusedIndex==0,"quick search down focuses first chip");
+                Check(f.ProcessCmdKey(ref km,Keys.Down)&&f.list.SelectedIndex==-1&&f.quick.FocusedIndex==1,"quick search down advances chip");
+                // Regression: Esc clears non-empty search before collapsing; Enter copies focused/first Quick match (without touching clipboard in --test).
                 f.search.Text="调试";
-                Check(f.quick.Count>0,"quick search matches");
+                Check(f.quick.Count>1&&f.quick.FocusedIndex==-1,"quick search matches and resets focus");
                 f.ClearSelection();
                 f.ActiveControl=f.search;
                 Check(f.ProcessCmdKey(ref km,Keys.Escape)&&f.search.Text=="","esc clears search first");
@@ -557,8 +602,31 @@ public partial class Window {
                 try{
                     f.search.Text="全量检查";f.ActiveControl=f.search;
                     Check(f.ProcessCmdKey(ref km,Keys.Enter)&&f.status.Text=="已复制"&&copiedText==f.quick[0].Body,"quick search enter copies first match");
+                    f.search.Text="调试";f.ActiveControl=f.search;
+                    f.ProcessCmdKey(ref km,Keys.Down);f.ProcessCmdKey(ref km,Keys.Down);
+                    Check(f.quick.FocusedIndex==1,"quick search down picks second match");
+                    copiedText=null;
+                    Check(f.ProcessCmdKey(ref km,Keys.Enter)&&copiedText==f.quick[1].Body,"quick search enter copies focused match");
                 }finally{f.TestCopyHook=null;}
                 f.search.Clear();
+                // QuickPanel keyboard navigation via ProcessCmdKey (Right/Left/Down/Up/Space/Enter).
+                f.ActiveControl=f.quick;
+                Check(f.ProcessCmdKey(ref km,Keys.Right)&&f.quick.FocusedIndex==0,"quick panel focus start");
+                Check(f.ProcessCmdKey(ref km,Keys.Right)&&f.quick.FocusedIndex==1,"quick panel right");
+                Check(f.ProcessCmdKey(ref km,Keys.Left)&&f.quick.FocusedIndex==0,"quick panel left");
+                Check(f.ProcessCmdKey(ref km,Keys.Down)&&f.quick.FocusedIndex>0,"quick panel down moves to next row");
+                int row2=f.quick.FocusedIndex;
+                Check(f.ProcessCmdKey(ref km,Keys.Up)&&f.quick.FocusedIndex<row2,"quick panel up moves to previous row");
+                f.ClearSelection();
+                f.ActiveControl=f.quick;
+                Check(f.ProcessCmdKey(ref km,Keys.Right)&&f.ProcessCmdKey(ref km,Keys.Right)&&f.quick.FocusedIndex==1,"quick panel focus second");
+                Check(f.ProcessCmdKey(ref km,Keys.Space)&&f.picked.Count==1&&f.picked[0]==f.quick[1],"quick panel space toggles focused chip");
+                f.TestCopyHook=s=>copiedText=s;
+                try{
+                    copiedText=null;
+                    Check(f.ProcessCmdKey(ref km,Keys.Enter)&&copiedText==f.quick[1].Body,"quick panel enter copies selection");
+                }finally{f.TestCopyHook=null;}
+                f.ClearSelection();
                 // Regression: Ctrl+A selects all in multiline preview TextBox.
                 f.quick.SelectItem(0,click);
                 f.ActiveControl=f.preview;f.preview.Select(0,0);
@@ -581,8 +649,14 @@ public partial class Window {
                 f.quick.SelectItem(11,click);
                 int defaultPreviewH=f.preview.Height,defaultQuickH=f.quick.Height;
                 Check(f.quickSplit.Visible&&f.quick.Bottom==f.quickSplit.Top&&f.quickSplit.Bottom==f.desc.Top,"default quick splitter geometry");
-                f.db.QuickH=220;f.LayoutStrip();
+                f.db.QuickH=220;f.LayoutQuickBody();
                 Check(f.preview.Height>defaultPreviewH+U(80)&&f.quick.Height<defaultQuickH&&f.quick.Bottom==f.quickSplit.Top&&f.quickSplit.Bottom==f.desc.Top,"tall quick preview layout");
+                int splitLayouts=f.quick.LayoutCount;
+                f.db.QuickH=120;f.LayoutQuickBody();
+                int afterNoScrollLayouts=f.quick.LayoutCount;
+                f.db.QuickH=130;f.LayoutQuickBody();
+                Check(f.quick.LayoutCount==afterNoScrollLayouts,"quick vertical resize without scrollbar toggle skips relayout (was "+splitLayouts+" -> "+afterNoScrollLayouts+" -> "+f.quick.LayoutCount+")");
+                f.db.QuickH=220;f.LayoutQuickBody();
                 Snap(f,Path.Combine(dir,"quick-tall.png"));
                 f.Size=new Size(U(370),U(410));
                 Check(f.quick.Height>=U(44)&&f.preview.Bottom==f.edit.Top-U(8)&&f.db.QuickH==220,"clamp quick splitter on small window without losing QuickH");

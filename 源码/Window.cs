@@ -5,11 +5,12 @@ using System.Windows.Forms;
 
 namespace Leitschm {
 class SmoothListBox:ListBox {
+    const int WM_ERASEBKGND=0x0014,WM_LBUTTONDOWN=0x0201,WM_LBUTTONDBLCLK=0x0203;
     public Func<Point,bool> OpenCell;
     protected override void WndProc(ref Message m){
         // Consume tag clicks before the native list changes its selection or copies a row.
-        if((m.Msg==0x201||m.Msg==0x203)&&OpenCell!=null&&OpenCell(Window.LParamPoint(m.LParam)))return;
-        if(m.Msg==0x0014&&DrawMode==DrawMode.OwnerDrawFixed){
+        if((m.Msg==WM_LBUTTONDOWN||m.Msg==WM_LBUTTONDBLCLK)&&OpenCell!=null&&OpenCell(Window.LParamPoint(m.LParam)))return;
+        if(m.Msg==WM_ERASEBKGND&&DrawMode==DrawMode.OwnerDrawFixed){
             int used=Items.Count>0?Math.Max(0,(Items.Count-TopIndex)*ItemHeight):0;
             if(used<ClientSize.Height&&m.WParam!=IntPtr.Zero){
                 using(var g=Graphics.FromHdc(m.WParam))
@@ -136,6 +137,7 @@ public partial class Window:Classic {
         choose=CmdBtn("…",354,122,27,23,Cmd.Pins);tips.SetToolTip(choose,"编辑常驻标签");
         SizeChanged+=OnWindowSizeChanged;
         quick.Picked=picked.Contains;
+        quick.TipText=QuickTipOf;
         quick.SelectItem=OnQuickSelect;
         list.DrawItem+=PaintItem;
         list.SelectedIndexChanged+=OnListSelectedIndexChanged;
@@ -174,7 +176,7 @@ public partial class Window:Classic {
         Reload(false,null,false);Tab(0);
         Shown+=OnWindowShownFocus;
     }
-    void OnPinnedChanged(object o,EventArgs e){db.Pin=TopMost=pinned.Checked;Persist();}
+    void OnPinnedChanged(object o,EventArgs e){db.Pin=TopMost=pinned.Checked;ScheduleSave();}
     void OnListVisibleChanged(object o,EventArgs e){if(!list.Visible&&rowPicker!=null)rowPicker.Close();}
     void OnWindowSizeChanged(object o,EventArgs e){LayoutStrip();}
     void OnQuickSelect(int index,MouseEventArgs e){
@@ -301,7 +303,7 @@ public partial class Window:Classic {
         if(busy)return;
         if(!searching)StyleStrip();
         var items=Results().ToArray();
-        if(view==0)quick.FillItems(items);
+        if(view==0)quick.FillItems(items,searching);
         else{
             busy=true;list.BeginUpdate();
             try{
@@ -351,7 +353,7 @@ public partial class Window:Classic {
         int nextH=Math.Max(68,(int)Math.Round((edit.Top-U(8)-nextTop)/ScaleFactor));
         if(db.QuickH==nextH)return;
         db.QuickH=nextH;
-        LayoutStrip();
+        LayoutQuickBody();
     }
     void EndSplitDrag(){
         if(!quickSplit.Dragging)return;
@@ -366,7 +368,7 @@ public partial class Window:Classic {
         quickSplit.Dragging=false;
         if(quickSplit.Capture)quickSplit.Capture=false;
         if(db.QuickH==0)return;
-        db.QuickH=0;LayoutStrip();ScheduleSave();
+        db.QuickH=0;LayoutQuickBody();ScheduleSave();
     }
     void LayoutBody(){
         bool showDesc=desc.Text.Length>0;
@@ -379,7 +381,7 @@ public partial class Window:Classic {
     }
     void Tab(int i,bool refresh=true){
         view=i;strip.Visible=choose.Visible=quick.Visible=quickSplit.Visible=i==0;list.Visible=i!=0;
-        if(i==0)LayoutStrip();else LayoutBody();
+        if(i==0)LayoutStrip();else{quick.SetFocusIndex(-1,false);LayoutBody();}
         NormalStatus();
         for(int j=0;j<5;j++){tabs[j].FlatStyle=j==i?FlatStyle.Popup:FlatStyle.Standard;tabs[j].BackColor=j==i?Color.FromArgb(232,232,232):Silver;tabs[j].ForeColor=j==i?Navy:Color.Black;}
         if(refresh)RefreshList(null);
@@ -391,6 +393,7 @@ public partial class Window:Classic {
     }
     void ClearSelection(){
         picked.Clear();
+        quick.SetFocusIndex(-1,false);
         if(view!=0){busy=true;try{list.ClearSelected();}finally{busy=false;}}
         SelectionChanged(true);
         if(view==0)quick.Invalidate();else list.Invalidate();
@@ -487,25 +490,37 @@ public partial class Window:Classic {
             case Keys.Control|Keys.Enter:CopyText();return true;
             case Keys.Enter:
                 bool inSearch=search.Focused||ActiveControl==search;
-                if(!inSearch&&!list.Focused)break;
+                bool inQuick=(quick.Focused||ActiveControl==quick)&&quick.Visible;
+                if(!inSearch&&!list.Focused&&!inQuick)break;
                 bool query=inSearch&&search.TextLength>0;
                 if(!query&&picked.Count>0)CopyText();
-                else if(view==0&&quick.Count>0)CopyText(quick[0]);
+                else if(view==0&&quick.Count>0)CopyText(quick.FocusedEntry??quick[0]);
                 else if(view!=0&&list.Items.Count>0){
                     if(Current==null)list.SelectedIndex=0;
                     CopyText(Current);
                 }else if(query)Say("没有匹配项");
                 return true;
-            case Keys.Space:if(list.Focused){Toggle(Current);return true;}break;
+            case Keys.Space:
+                if(list.Focused){Toggle(Current);return true;}
+                if((quick.Focused||ActiveControl==quick)&&quick.Visible&&quick.FocusedEntry!=null){Toggle(quick.FocusedEntry);return true;}
+                break;
             case Keys.Delete:
                 if(search.Focused||preview.Focused||groups.Focused||tags.Focused)break;
                 if(picked.Count>=2){DeletePicked();return true;}
-                if(list.Focused||quick.Focused){Delete(picked.Count==1?picked[0]:Current);return true;}
+                if(list.Focused){Delete(picked.Count==1?picked[0]:Current);return true;}
+                if((quick.Focused||ActiveControl==quick)&&quick.Visible){Delete(picked.Count==1?picked[0]:(quick.FocusedEntry??Current));return true;}
                 break;
             case Keys.Up:case Keys.Down:
-                if((search.Focused||ActiveControl==search)&&list.Visible&&list.Items.Count>0){
-                    list.SelectedIndex=Clamp(list.SelectedIndex+(key==Keys.Up?-1:1),0,list.Items.Count-1);return true;
-                }break;
+                if(search.Focused||ActiveControl==search){
+                    if(list.Visible&&list.Items.Count>0){
+                        list.SelectedIndex=Clamp(list.SelectedIndex+(key==Keys.Up?-1:1),0,list.Items.Count-1);return true;
+                    }
+                    if(quick.Visible&&quick.Count>0)return quick.StepLinear(key==Keys.Up?-1:1);
+                }else if((quick.Focused||ActiveControl==quick)&&quick.Visible&&quick.Count>0)return quick.MoveFocus(key);
+                break;
+            case Keys.Left:case Keys.Right:
+                if((quick.Focused||ActiveControl==quick)&&quick.Visible&&quick.Count>0)return quick.MoveFocus(key);
+                break;
         }
         return base.ProcessCmdKey(ref m,key);
     }
@@ -523,16 +538,17 @@ public partial class Window:Classic {
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);ControlPaint.DrawSizeGrip(e.Graphics,Silver,Width-U(17),Height-U(17),U(14),U(14));
     }
+    const int WM_ACTIVATE=0x0006,WM_NCHITTEST=0x0084,WM_INPUT=0x00FF,WM_HOTKEY=0x0312,HTCLIENT=1,HTBOTTOMRIGHT=17;
     protected override void WndProc(ref Message m){
-        if(m.Msg==0x21)RememberTarget(GetForegroundWindow()); // WM_MOUSEACTIVATE
-        if(m.Msg==6)OnActivation(m.WParam,m.LParam); // WM_ACTIVATE
-        if(m.Msg==0xff&&listening)ReadMouse(m.LParam);
-        if(m.Msg==0x312){ToggleWindow();return;}
+        if(m.Msg==WM_MOUSEACTIVATE)RememberTarget(GetForegroundWindow());
+        if(m.Msg==WM_ACTIVATE)OnActivation(m.WParam,m.LParam);
+        if(m.Msg==WM_INPUT&&listening)ReadMouse(m.LParam);
+        if(m.Msg==WM_HOTKEY){ToggleWindow();return;}
         if(m.Msg==WakeMessage&&WakeMessage!=0){OpenPanel();return;}
         base.WndProc(ref m);
-        if(m.Msg==0x84&&m.Result==(IntPtr)1){
+        if(m.Msg==WM_NCHITTEST&&m.Result==(IntPtr)HTCLIENT){
             var pt=PointToClient(Cursor.Position);
-            if(pt.X>=Width-U(19)&&pt.Y>=Height-U(19))m.Result=(IntPtr)17;
+            if(pt.X>=Width-U(19)&&pt.Y>=Height-U(19))m.Result=(IntPtr)HTBOTTOMRIGHT;
         }
     }
 }

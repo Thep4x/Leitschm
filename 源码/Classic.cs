@@ -39,6 +39,7 @@ public class Classic : Form {
     protected void OnCloseClick(object s,EventArgs e){Close();}
     void OnMiniClick(object s,EventArgs e){Collapse();}
     protected virtual void Collapse(){Close();}
+    internal const int WM_CANCELMODE=0x001F,WM_MOUSEACTIVATE=0x0021,WM_NCLBUTTONDOWN=0x00A1,WM_LBUTTONDOWN=0x0201,WM_LBUTTONDBLCLK=0x0203,HTCAPTION=2,MA_NOACTIVATE=3;
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
     [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,IntPtr l);
     [StructLayout(LayoutKind.Sequential)]
@@ -56,8 +57,8 @@ public class Classic : Form {
         if(!(trigger is Button)||!trigger.IsHandleCreated)return;
         NativeMsg msg;
         bool drained=false;
-        while(PeekMessage(out msg,trigger.Handle,0x201,0x203,1))drained=true;
-        if(trigger.Capture)SendMessage(trigger.Handle,0x001F,IntPtr.Zero,IntPtr.Zero);
+        while(PeekMessage(out msg,trigger.Handle,WM_LBUTTONDOWN,WM_LBUTTONDBLCLK,1))drained=true;
+        if(trigger.Capture)SendMessage(trigger.Handle,WM_CANCELMODE,IntPtr.Zero,IntPtr.Zero);
         if(!drained&&GetAsyncKeyState(1)<0&&trigger.ClientRectangle.Contains(trigger.PointToClient(Cursor.Position))){
             suppressedToggle=trigger;suppressedToggleTick=Environment.TickCount;
         }
@@ -65,7 +66,7 @@ public class Classic : Form {
     protected override void OnMouseDown(MouseEventArgs e){
         base.OnMouseDown(e);
         if(e.Button==MouseButtons.Left&&e.Y<U(26)){
-            ReleaseCapture();SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero);
+            ReleaseCapture();SendMessage(Handle,WM_NCLBUTTONDOWN,(IntPtr)HTCAPTION,IntPtr.Zero);
         }
     }
     protected override void OnPaint(PaintEventArgs e){
@@ -272,9 +273,9 @@ public class Rail:Form {
     }
     protected override void OnMouseCaptureChanged(EventArgs e){base.OnMouseCaptureChanged(e);if(dragging&&!Capture){dragging=false;Invalidate();}}
     protected override void WndProc(ref Message m){
-        if(m.Msg==0x21&&BeforeActivate!=null){
+        if(m.Msg==Classic.WM_MOUSEACTIVATE&&BeforeActivate!=null){
             BeforeActivate();
-            if(((m.LParam.ToInt64()>>16)&0xffff)==0x201){m.Result=(IntPtr)3;return;}
+            if(((m.LParam.ToInt64()>>16)&0xffff)==Classic.WM_LBUTTONDOWN){m.Result=(IntPtr)Classic.MA_NOACTIVATE;return;}
         }
         base.WndProc(ref m);
     }

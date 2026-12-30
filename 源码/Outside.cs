@@ -18,6 +18,7 @@ public partial class Window {
     [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(Point pt);
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("kernel32.dll")]static extern uint GetCurrentProcessId();
+    const uint RIDEV_REMOVE=0x00000001,RIDEV_INPUTSINK=0x00000100,RID_INPUT=0x10000003,RIM_TYPEMOUSE=0,RI_MOUSE_BUTTON_DOWN=0x0155;
     static readonly uint headerSize=(uint)Marshal.SizeOf(typeof(Header)),packetSize=(uint)Marshal.SizeOf(typeof(MousePacket));
     bool listening;
     Timer fallback=new Timer{Interval=25};
@@ -27,7 +28,7 @@ public partial class Window {
         bool enable=db.Hover&&Visible&&!closing;
         fallback.Stop();
         if(listening==enable)return;
-        Device d=new Device{page=1,usage=2,flags=enable?0x100u:1u,target=enable?Handle:IntPtr.Zero};
+        Device d=new Device{page=1,usage=2,flags=enable?RIDEV_INPUTSINK:RIDEV_REMOVE,target=enable?Handle:IntPtr.Zero};
         if(RegisterRawInputDevices(ref d,1,(uint)Marshal.SizeOf(typeof(Device))))listening=enable;
         else if(enable){held=MouseKeys();fallback.Start();}
     }
@@ -36,11 +37,11 @@ public partial class Window {
     }
     void ReadMouse(IntPtr h){
         MousePacket data;uint size=packetSize;
-        if(GetRawInputData(h,0x10000003,out data,ref size,headerSize)!=packetSize||data.header.type!=0)return;
+        if(GetRawInputData(h,RID_INPUT,out data,ref size,headerSize)!=packetSize||data.header.type!=RIM_TYPEMOUSE)return;
         if(!IsPress(data.buttons))return;
         uint pos=GetMessagePos();CheckPoint(new Point((short)pos,(short)(pos>>16)));
     }
-    static bool IsPress(uint buttons){return (buttons&0x155)!=0;}
+    static bool IsPress(uint buttons){return (buttons&RI_MOUSE_BUTTON_DOWN)!=0;}
     void CheckPoint(Point p){
         uint owner;IntPtr h=WindowFromPoint(p);GetWindowThreadProcessId(h,out owner);
         OutsidePress(owner==GetCurrentProcessId()||(h==IntPtr.Zero&&Bounds.Contains(p)));
@@ -63,7 +64,7 @@ public partial class Window {
         var b=(CheckBox)o;StyleHover(b);db.Hover=b.Checked;
         if(rail!=null)rail.ByHover=b.Checked;
         if(tray!=null)Watch();
-        Persist();
+        ScheduleSave();
     }
 }
 }

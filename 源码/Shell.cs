@@ -21,6 +21,8 @@ public partial class Window {
         uint n=2166136261;foreach(var c in DataFile.ToUpperInvariant()){n=unchecked((n^c)*16777619);}
         return "Leitschm_8DC1DF_"+n;
     }
+    const uint MOD_NOREPEAT_CTRL_ALT=0x4003;
+    const uint SWP_NOACTIVATE_KEEP=0x0013; // SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE
     static readonly uint WakeMessage=RegisterWindowMessage(InstanceName());
     static readonly uint[] HotKeys={(uint)Keys.Q,(uint)Keys.P,(uint)Keys.Space};
     static readonly string[] HotNames={"Ctrl+Alt+Q","Ctrl+Alt+P","Ctrl+Alt+Space","关闭"};
@@ -34,7 +36,7 @@ public partial class Window {
     string HotName(){return HotNames[db.Hot];}
     void SetHot(){
         if(registered)UnregisterHotKey(Handle,29);
-        registered=db.Hot!=3&&RegisterHotKey(Handle,29,0x4003,HotKeys[db.Hot]);
+        registered=db.Hot!=3&&RegisterHotKey(Handle,29,MOD_NOREPEAT_CTRL_ALT,HotKeys[db.Hot]);
         NormalStatus();
         if(tray!=null)tray.Text="Leitschm"+(registered?"  "+HotName():"");
     }
@@ -88,7 +90,7 @@ public partial class Window {
     void OnDelayTick(object s,EventArgs e){
         // Modal dialogs run their own message loop. Never save an in-progress tag edit.
         if(suspended)return;
-        delay.Stop();if(dirty)Persist();
+        delay.Stop();if(dirty)Persist(false,false);
     }
     void OnShellShown(object s,EventArgs e){SetHot();StartTargetTracking();}
     void OnWindowClosing(object s,FormClosingEventArgs e){
@@ -98,7 +100,7 @@ public partial class Window {
         idleTrim.Stop();
         AbortSend();
         FlushPendingClipboardRestore();
-        if(dirty&&!Persist(!userClose)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
+        if(dirty&&!Persist(!userClose,false)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
         StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
         if(tray!=null){tray.Visible=false;if(tray.ContextMenu!=null)tray.ContextMenu.Dispose();tray.Dispose();tray=null;}
         if(rail!=null){if(rail.ContextMenu!=null)rail.ContextMenu.Dispose();rail.Dispose();rail=null;}
@@ -129,7 +131,7 @@ public partial class Window {
 #if CHECK
     internal Func<bool> TestPersistHook;
 #endif
-    bool Persist(bool quiet=false){
+    bool Persist(bool quiet=false,bool backup=true){
         delay.Stop();dirty=true;
 #if CHECK
         if(TestPersistHook!=null){
@@ -137,14 +139,14 @@ public partial class Window {
             return false;
         }
 #endif
-        try{db.Save(DataFile,true);dirty=false;return true;}
+        try{db.Save(DataFile,backup);dirty=false;return true;}
         catch(Exception ex){if(!quiet)Warn("词库未保存，请检查程序目录的写入权限。\r\n"+ex.Message);return false;}
     }
     void HoverPanel(){
         if(closing||suspended)return;
         RememberTarget(GetForegroundWindow());
         if(rail!=null)rail.Hide();Fit();hovering=true;
-        try{Show();SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,0x13);}finally{hovering=false;}
+        try{Show();SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,SWP_NOACTIVATE_KEEP);}finally{hovering=false;}
         passiveOpen=true;
     }
     bool hovering;
@@ -221,18 +223,18 @@ public partial class Window {
         m.MenuItems.Add(CmdMenu("退出",Cmd.Quit));
         return m;
     }
-    void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;Persist();}
-    void OnToggleAutoEnter(object s,EventArgs e){db.AutoEnter=!db.AutoEnter;UpdateSendTip();Persist();}
+    void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;ScheduleSave();}
+    void OnToggleAutoEnter(object s,EventArgs e){db.AutoEnter=!db.AutoEnter;UpdateSendTip();ScheduleSave();}
     void OnPickHotKey(object s,EventArgs e){
         int i=(int)((MenuItem)s).Tag,old=db.Hot;
         db.Hot=i;SetHot();
         if(i!=3&&!registered){db.Hot=old;SetHot();Say("快捷键不可用");}
-        else Persist();
+        else ScheduleSave();
     }
     void OnPickJoiner(object s,EventArgs e){
         string v=(string)((MenuItem)s).Tag;
         if(db.Joiner==v)return;
-        db.Joiner=v;if(picked.Count>1)RefreshBody();Persist();
+        db.Joiner=v;if(picked.Count>1)RefreshBody();ScheduleSave();
     }
     void ShowOptions(){
         if(ConsumeToggleReopen(optionsButton))return;

@@ -10,6 +10,7 @@ public partial class Window {
     // Keep the external editor's caret alive when clicking buttons/lists while another app is active.
     // Normal WinForms mouse-down activates the parent form even after MA_NOACTIVATE.
     sealed class BackgroundClick:NativeWindow {
+        const int WM_MOUSEACTIVATE=0x0021,WM_MOUSEMOVE=0x0200,WM_LBUTTONDOWN=0x0201,WM_LBUTTONUP=0x0202,WM_LBUTTONDBLCLK=0x0203,WM_CAPTURECHANGED=0x0215,MA_NOACTIVATE=3,HTCLIENT=1;
         readonly Control control;
         readonly Action<MouseEventArgs> pick;
         bool pressed;
@@ -28,27 +29,27 @@ public partial class Window {
             if(check!=null)check.Checked=!check.Checked;
         }
         protected override void WndProc(ref Message m){
-            if(m.Msg==0x215)pressed=false; // WM_CAPTURECHANGED
-            if(m.Msg==0x200&&pressed&&((m.WParam.ToInt64()&1)==0)){ // WM_MOUSEMOVE without LBUTTON
+            if(m.Msg==WM_CAPTURECHANGED)pressed=false;
+            if(m.Msg==WM_MOUSEMOVE&&pressed&&((m.WParam.ToInt64()&1)==0)){ // WM_MOUSEMOVE without LBUTTON
                 pressed=false;control.Capture=false;
             }
-            if(m.Msg==0x202&&pressed){ // WM_LBUTTONUP
+            if(m.Msg==WM_LBUTTONUP&&pressed){
                 pressed=false;control.Capture=false;
                 if(control.Enabled&&control.ClientRectangle.Contains(LParamPoint(m.LParam)))
                     InvokeControl(control);
                 return;
             }
-            if(m.Msg==0x21||m.Msg==0x201||m.Msg==0x203){
+            if(m.Msg==WM_MOUSEACTIVATE||m.Msg==WM_LBUTTONDOWN||m.Msg==WM_LBUTTONDBLCLK){
                 var form=control.FindForm() as Window;
                 IntPtr foreground=GetForegroundWindow();
                 if(form!=null&&foreground!=IntPtr.Zero&&foreground!=form.Handle){
-                    if(m.Msg==0x21){
+                    if(m.Msg==WM_MOUSEACTIVATE){
                         long data=m.LParam.ToInt64();
                         int hit=(int)(data&0xffff);
                         int mouse=(int)((data>>16)&0xffff);
-                        if(hit==1&&(mouse==0x201||mouse==0x203)){
+                        if(hit==HTCLIENT&&(mouse==WM_LBUTTONDOWN||mouse==WM_LBUTTONDBLCLK)){
                             form.RememberTarget(foreground);
-                            m.Result=(IntPtr)3;return; // MA_NOACTIVATE
+                            m.Result=(IntPtr)MA_NOACTIVATE;return;
                         }
                     }else{
                         form.RememberTarget(foreground);
@@ -56,7 +57,7 @@ public partial class Window {
                         if(pick==null){pressed=true;control.Capture=true;}
                         else{
                             var p=LParamPoint(m.LParam);
-                            pick(new MouseEventArgs(MouseButtons.Left,m.Msg==0x203?2:1,p.X,p.Y,0));
+                            pick(new MouseEventArgs(MouseButtons.Left,m.Msg==WM_LBUTTONDBLCLK?2:1,p.X,p.Y,0));
                         }
                         return;
                     }
@@ -225,7 +226,7 @@ public partial class Window {
     WinEventProc foregroundHookProc;
     ClipboardSnapshot pendingRestore;
     uint pendingRestoreSeq;
-    Timer restoreTimer=new Timer{Interval=350};
+    Timer restoreTimer=new Timer{Interval=650};
     Timer sendTimer=new Timer();
 
     enum SendPhase { Idle, RestorePoll, RestoreSettle, WaitModifiers, ClipboardSettle, ChordMod, ChordKeyDown, ChordKeyUp, WaitEnter }
@@ -442,7 +443,6 @@ public partial class Window {
         "Clipboard Viewer Ignore","Chromium internal source URL",
         "ExcludeClipboardContentFromMonitorProcessing",
         "CanIncludeInClipboardHistory","CanUploadToCloudClipboard",
-        "EnterpriseDataProtectionId","Chromium Web Custom MIME Data Format",
         "vscode-editor-data","VisualStudioEditorOperationsLineCutCopyClipboardTag",
         "MSDEVLineSelect",PreferredDropEffectFormat
     };

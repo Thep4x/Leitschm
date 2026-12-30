@@ -1,0 +1,19 @@
+name: Build and Check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release binary
+        shell: powershell
+        working-directory: 源码
+        run: .\build.ps1
+      - name: Run unit and UI checks
+        shell: powershell
+        working-directory: 源码
+        run: .\build.ps1 -Check

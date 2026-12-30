@@ -233,15 +233,31 @@ public partial class Window {
             foreach(FilterButton b in strip.Controls){
                 int width=Math.Min(cap,b.NaturalWidth);
                 if(x+width>w&&x>0){row++;x=0;}
-                b.SetBounds(x,h*row,width,h-U(1));x+=width+U(2);
+                if(b.Left!=x||b.Top!=h*row||b.Width!=width||b.Height!=h-U(1))
+                    b.SetBounds(x,h*row,width,h-U(1));
+                x+=width+U(2);
             }
         }finally{strip.ResumeLayout(false);}
-        strip.SetBounds(list.Left,list.Top,w,h*(row+1));
-        choose.SetBounds(list.Right-U(27),list.Top,U(27),h-U(1));
+        int stripH=h*(row+1);
+        if(strip.Left!=list.Left||strip.Top!=list.Top||strip.Width!=w||strip.Height!=stripH)
+            strip.SetBounds(list.Left,list.Top,w,stripH);
+        int chooseX=list.Right-U(27);
+        if(choose.Left!=chooseX||choose.Top!=list.Top||choose.Width!=U(27)||choose.Height!=h-U(1))
+            choose.SetBounds(chooseX,list.Top,U(27),h-U(1));
+        LayoutQuickBody();
+    }
+    void LayoutQuickBody(){
+        if(view!=0||strip==null||quick==null||quickSplit==null||edit==null||preview==null||list.Width<U(100))return;
         int descTop=QuickDescTop(),splitH=U(6),splitTop=descTop-splitH;
-        quickSplit.SetBounds(list.Left,splitTop,list.Width,splitH);
-        quick.SetBounds(list.Left,strip.Bottom+U(2),list.Width,Math.Max(U(30),splitTop-(strip.Bottom+U(2))));
-        LayoutBody();
+        int qTop=strip.Bottom+U(2),qH=Math.Max(U(30),splitTop-qTop);
+        SuspendLayout();
+        try{
+            if(quickSplit.Left!=list.Left||quickSplit.Top!=splitTop||quickSplit.Width!=list.Width||quickSplit.Height!=splitH)
+                quickSplit.SetBounds(list.Left,splitTop,list.Width,splitH);
+            if(quick.Left!=list.Left||quick.Top!=qTop||quick.Width!=list.Width||quick.Height!=qH)
+                quick.SetBounds(list.Left,qTop,list.Width,qH);
+            LayoutBody();
+        }finally{ResumeLayout(false);}
     }
 }
 }

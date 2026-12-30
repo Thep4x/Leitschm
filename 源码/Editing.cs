@@ -17,6 +17,18 @@ public partial class Window {
         string draft;
         return drafts.TryGetValue(p,out draft)?draft:p.Body;
     }
+    string QuickTipOf(Entry p){
+        string text=BodyOf(p);
+        bool unsaved=text!=p.Body;
+        const int maxChars=240,maxLines=8;
+        int len=text.Length,lines=1,cut=len;
+        for(int i=0;i<len;i++){
+            if(i>=maxChars){cut=i;break;}
+            if(text[i]=='\n'&&++lines>maxLines){cut=i>0&&text[i-1]=='\r'?i-1:i;break;}
+        }
+        string shownText=cut<len?text.Substring(0,cut).TrimEnd()+"…":text;
+        return unsaved?"[未保存] "+shownText:shownText;
+    }
     string JoinPicked(bool bodies){
         var sb=new StringBuilder();
         string sep=bodies?db.Joiner:" → ";
