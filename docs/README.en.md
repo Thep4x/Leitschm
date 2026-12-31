@@ -1,23 +1,39 @@
 # Leitschm
 
-A portable prompt manager for Windows 10 and 11. Requires .NET Framework 4.8.
+[简体中文](../README.md) · **English**
 
-[Download Leitschm.exe](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [中文](../README.md)
+A lightweight prompt manager for Windows. Search by keyword, filter by tag, and combine prompts in the order you select them. You can set the panel to open when you hover over the floating icon and hide when you click outside.
 
-Save the executable in a writable folder and run it. You can enable hover to expand the floating icon and click outside to collapse the panel. Click the target text field, then search or filter by tag in Leitschm. Select one or more prompts and click the paper plane to insert them in order.
+[Download for Windows](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [Build from source](#build-from-source)
 
-![Filter and insert a prompt into Notepad](insert.gif)
+Requires Windows 10 or 11 and .NET Framework 4.8. Save `Leitschm.exe` in a folder you can write to, then double-click it to run.
 
-To send immediately, enable automatic Enter in Options. This can also submit an existing draft. It is off by default.
+### Insert a prompt
 
-![Insert and send in a chat window](send.gif)
+Click where you want the text to go. In Leitschm, select one or more prompts and click the paper plane.
 
-**Data and privacy**
+![Filtering prompts by tag and inserting one into Notepad](insert.gif)
 
-The app stores prompts and backups in plain text beside the executable. Use **Export Prompts Only** to exclude preferences and recent activity. Review all prompts before sharing. Some apps require temporary clipboard access. Leitschm attempts to restore the previous clipboard contents after pasting.
+### Send automatically
 
-**Build**
+Turn on **Options → Auto-Enter after insert** to press Enter after inserting text. This is off by default. Enabling it may also send any draft already in the text box.
 
-From `src`, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1`. Add `-Check` for automated tests or `-CheckSend` for an interactive clipboard and typing test.
+![Enabling Auto-Enter and sending a prompt in a chat window](send.gif)
+
+### Data and privacy
+
+Leitschm stores prompts and backups in plain text alongside the app. **Export Prompts Only** excludes settings and recent activity but includes every prompt. Review the file before sharing.
+
+Some apps require Leitschm to paste through the clipboard. It tries to restore the previous contents afterward.
+
+### Build from source
+
+Open Windows PowerShell in the `src` folder and run the following command.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Add `-Check` for automated tests or `-CheckSend` for an interactive test that switches windows and temporarily changes the clipboard.
 
 [Personal, non-commercial use only](../LICENSE)

@@ -1,8 +1,10 @@
 # Leitschm
 
+**简体中文** · [English](docs/README.en.md)
+
 Windows 提示词管理工具，支持搜索、标签筛选和多选拼接。可开启悬停显示，点击窗口外自动收起。
 
-[下载 Windows 版](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [使用与构建指南](src/README.md) · [English](docs/README.en.md)
+[下载 Windows 版](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [使用与构建指南](src/README.md)
 
 适用于 Windows 10 / 11，需要 .NET Framework 4.8。将 `Leitschm.exe` 放在可写目录，双击运行。
 
