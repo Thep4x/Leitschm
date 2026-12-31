@@ -19,7 +19,7 @@ class TagPicker:ToolStripDropDown {
         Font=Classic.Ui;Padding=Padding.Empty;AutoSize=false;
         int w=U(216),h=U(20)*Math.Min(9,Math.Max(2,values.Length));
         var panel=new Panel{Font=Font,BackColor=Classic.Silver,BorderStyle=BorderStyle.Fixed3D,Size=new Size(w,h+U(64))};
-        caption=(first?"一级标签":"二级标签（多选）")+" · "+p.Title;
+        caption=(first?T.S("一级标签"):T.S("二级标签（多选）"))+" · "+p.Title;
         title=new Label{Text=caption,
             ForeColor=Classic.Navy,UseMnemonic=false,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
         title.SetBounds(U(5),U(2),w-U(12),U(22));
@@ -37,12 +37,12 @@ class TagPicker:ToolStripDropDown {
         }
         choices.IntegralHeight=false;
         choices.SetBounds(U(5),U(25),w-U(13),h);
-        var add=new Label{Text="新增",TextAlign=ContentAlignment.MiddleLeft};
+        var add=new Label{Text=T.S("新增"),TextAlign=ContentAlignment.MiddleLeft};
         add.SetBounds(U(5),h+U(30),U(32),U(24));
-        extra=new TextBox{AccessibleName=first?"新增一级标签":"新增二级标签"};
+        extra=new TextBox{AccessibleName=first?T.S("新增一级标签"):T.S("新增二级标签")};
         extra.SetBounds(U(38),h+U(31),U(109),U(24));
         extra.TextChanged+=OnExtraChanged;
-        var ok=new Button{Text="应用",BackColor=Classic.Silver};
+        var ok=new Button{Text=T.S("应用"),BackColor=Classic.Silver};
         ok.SetBounds(U(151),h+U(29),U(57),U(26));
         ok.Click+=OnOkClick;
         panel.Controls.AddRange(new Control[]{title,choices,add,extra,ok});
@@ -69,8 +69,8 @@ class TagPicker:ToolStripDropDown {
         }else{
             var added=Entry.Split(extra.Text);
             for(int i=0;i<added.Length;i++){
-                if(added[i]==Library.ComboTag){
-                    title.Text="“"+Library.ComboTag+"”是保留标签，请换个名称";
+                if(Library.IsReservedTag(added[i])){
+                    title.Text=T.F("“{0}”是保留标签，请换个名称",added[i]);
                     title.ForeColor=Color.Maroon;extra.SelectAll();extra.Focus();
                     return;
                 }
@@ -184,7 +184,7 @@ public partial class Window {
             if(i>=0)list.Invalidate(list.GetItemRectangle(i));
             if(picked.Count==0&&shown==p)RefreshBody();
         }
-        Say("标签已更新");
+        Say(T.S("标签已更新"));
     }
 }
 }

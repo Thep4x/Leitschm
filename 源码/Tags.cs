@@ -79,7 +79,7 @@ class PinDialog:Classic {
     readonly string[] keys;
     readonly CheckedListBox ls;
     readonly Label count;
-    public PinDialog(string[] choices,List<string> selected):base("快捷常驻标签",304,356){
+    public PinDialog(string[] choices,List<string> selected):base(T.S("快捷常驻标签"),304,356){
         var choiceSet=new HashSet<string>(choices);
         var ordered=new List<string>(choices.Length);
         var added=new HashSet<string>();
@@ -87,11 +87,14 @@ class PinDialog:Classic {
         for(int i=0;i<choices.Length;i++){string k=choices[i];if(added.Add(k))ordered.Add(k);}
         keys=ordered.ToArray();
         ls=Put(new CheckedListBox{CheckOnClick=true,IntegralHeight=false},12,39,280,260);
-        for(int i=0;i<keys.Length;i++){string k=keys[i];ls.Items.Add((k[0]=='1'?"一级    ":"二级    ")+k.Substring(1),selected.Contains(k));}
+        for(int i=0;i<keys.Length;i++){
+            string k=keys[i];bool first=k[0]=='1';string label=first?k.Substring(1):T.DisplayTag(k.Substring(1));
+            ls.Items.Add((first?T.S("一级    "):T.S("二级    "))+label,selected.Contains(k));
+        }
         count=Lab(ls.CheckedItems.Count+" / 10",14,312,80,28);
         ls.ItemCheck+=OnItemCheck;
-        Btn("确定",122,312,82,28,Accept);
-        Btn("取消",210,312,82,28,OnCloseClick);
+        Btn(T.S("确定"),122,312,82,28,Accept);
+        Btn(T.S("取消"),210,312,82,28,OnCloseClick);
     }
     void OnItemCheck(object o,ItemCheckEventArgs e){
         if(e.NewValue==CheckState.Checked&&ls.CheckedItems.Count>=10)e.NewValue=CheckState.Unchecked;
@@ -137,11 +140,11 @@ public partial class Window {
             for(int i=0;i<db.Pins.Count;i++){
                 string k=db.Pins[i];
                 if(!valid.Contains(k))continue;
-                string name=k.Substring(1);bool first=k[0]=='1';
-                var b=new FilterButton{Text=name,Tag=k,UseMnemonic=false,AutoEllipsis=true,TabStop=false};
+                string name=k.Substring(1);bool first=k[0]=='1';string label=first?name:T.DisplayTag(name);
+                var b=new FilterButton{Text=label,Tag=k,UseMnemonic=false,AutoEllipsis=true,TabStop=false};
                 new BackgroundClick(b);
-                b.NaturalWidth=TextRenderer.MeasureText(name,Font).Width+U(12);
-                tips.SetToolTip(b,(first?"一级 · ":"二级 · ")+name);
+                b.NaturalWidth=TextRenderer.MeasureText(label,Font).Width+U(12);
+                tips.SetToolTip(b,(first?T.S("一级 · "):T.S("二级 · "))+label);
                 b.Click+=OnFilterButtonClick;
                 strip.Controls.Add(b);
             }
@@ -193,10 +196,11 @@ public partial class Window {
     void OnFilterDrawItem(object sender,DrawItemEventArgs e){
         var box=(ComboBox)sender;var set=(HashSet<string>)box.Tag;
         bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
-        string title=e.Index<0||e.Index>=box.Items.Count?"所有":box.Items[e.Index].ToString();
+        string raw=e.Index<0||e.Index>=box.Items.Count?null:box.Items[e.Index].ToString();
+        string title=e.Index<=0||raw==null?T.S("所有"):(box==tags&&e.Index==1?T.S(Library.ComboTag):raw);
         bool on=field?set.Count>0:(e.State&DrawItemState.Selected)!=0;
-        if(field&&set.Count>1)title="已选 "+set.Count+" 项";
-        else if(!field&&set.Count>1&&e.Index>0&&set.Contains(title))title="✓ "+title;
+        if(field&&set.Count>1)title=T.F("已选 {0} 项",set.Count);
+        else if(!field&&set.Count>1&&e.Index>0&&set.Contains(raw))title="✓ "+title;
         e.Graphics.FillRectangle(on?Brushes.Navy:Brushes.White,e.Bounds);
         TextRenderer.DrawText(e.Graphics,title,Font,e.Bounds,on?Color.White:Color.Black,
             TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);

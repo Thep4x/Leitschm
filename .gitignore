@@ -15,6 +15,8 @@ check/
 源码/*.ico
 源码/*.res
 源码/phrases.bin
+源码/phrases-en.bin
+源码/en.bin
 源码/icons.bin
 
 # 编辑器与系统临时文件

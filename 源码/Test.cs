@@ -467,8 +467,101 @@ public partial class Window {
             Check(CaptureClipboard(ole)==null,"Excel OLE clipboard stays protected");
         }
     }
+    static void TestLanguage(string dir,string path){
+        // 1. English seed library structure and Lang persistence.
+        var enDb=Library.Default(true);
+        Check(enDb.Lang=="en"&&enDb.Items.Count==12&&enDb.Items.Count(p=>p.Combo)==2,"en seed counts");
+        Check(enDb.AllTags().Length==4&&enDb.Groups.Count==2&&enDb.Groups.Contains("Notice"),"en seed tags and notice group");
+        var enNotices=FilterSingle(enDb,1,"Notice",null,"").ToList();
+        Check(enNotices.Count==2&&enNotices[0].Body.Contains("River")&&enNotices[1].Body.Contains("\r\n"),"en notice entries");
+        Check(FilterSingle(enDb,1,"Default",null,"combo").Count()==2,"search english combo keyword");
+        enDb.Save(path,false);
+        Check(Library.Read(path).Lang=="en","persist en lang");
+        File.WriteAllText(path,File.ReadAllText(path,Encoding.UTF8).Replace("\"Lang\":\"en\",",""),Encoding.UTF8);
+        Check(Library.Read(path).Lang=="zh","legacy json without Lang defaults to zh");
+        File.WriteAllText(path,File.ReadAllText(path,Encoding.UTF8).Replace("\"Version\":2","\"Lang\":\"fr\",\"Version\":2"),Encoding.UTF8);
+        Check(Library.Read(path).Lang=="zh","unknown lang defaults to zh");
+
+        // 2. English UI rendering, Uncategorized fallback, reserved Combo tag, singular/plural, and dialog snapshots.
+        T.En=true;SyncFont();
+        Check(T.N(1,"{0} 条")=="1 item"&&T.N(12,"{0} 条")=="12 items","en singular/plural count");
+        Check(T.N(1,"还有 {0} 条正文未保存，放弃改动并退出吗？").Contains("1 unsaved draft")&&T.N(2,"还有 {0} 条正文未保存，放弃改动并退出吗？").Contains("2 unsaved drafts"),"en singular/plural quit");
+        var rmEn=Library.Default(true);
+        rmEn.AddGroup("TempGroup");
+        var tmp=new Entry{Id="en-g1",Title="Sample",Group="TempGroup",Body="Hello",Tags="UI",Mine=true};
+        rmEn.Items.Add(tmp);
+        Check(rmEn.RemoveGroup("TempGroup",false)==0&&tmp.Group=="Uncategorized"&&rmEn.Groups.Contains("Uncategorized"),"en remove group moves to Uncategorized");
+        Check(rmEn.RemoveGroup("Uncategorized",false)==0&&tmp.Group=="Uncategorized","en keep non-empty Uncategorized");
+        Check(Library.IsReservedTag("Combo")&&Library.IsReservedTag("combo")&&Library.IsReservedTag(Library.ComboTag),"en reserves Combo and internal key");
+
+        using(var f=new Window(Library.Default(true),true)){
+            f.Size=new Size(U(390),U(509));
+            Check(T.En&&f.Font==UiEn&&f.tabs[0].Text=="Quick"&&f.tabs[4].Text=="Mine","en window init");
+            Check(f.manageButton.Text=="Manage Tags"&&f.optionsButton.Text=="Options ▾"&&f.save.Text=="Save Combo","en toolbar labels");
+            Check(f.save.Right<f.status.Left&&f.status.Right<f.copy.Left,"en toolbar geometry");
+            Check(f.strip.Controls.Count==5&&f.strip.Controls[0].Text=="Combo","en strip displays Combo");
+            Check(f.groups.Items[0].ToString()=="All"&&f.tags.Items[0].ToString()=="All","en filter dropdowns");
+            Check(f.count.Text=="12 items","en item count");
+            Snap(f,Path.Combine(dir,"en-window.png"));
+            f.Tab(1);f.Size=new Size(U(370),U(438));
+            f.list.SelectedIndex=0;
+            Snap(f,Path.Combine(dir,"en-rows.png"));
+            using(var m=f.BuildOptionsMenu()){
+                var items=m.MenuItems.Cast<MenuItem>().ToList();
+                Check(items.Any(x=>x.Text=="Switch to 中文")&&items.Any(x=>x.Text=="Collapse after copy"),"en options menu");
+            }
+            using(var ed=new Editor(f.db.Items[0],f.db.Groups,f.AllTags))Snap(ed,Path.Combine(dir,"en-edit.png"));
+            using(var gd=new GroupsDialog(f.db))Snap(gd,Path.Combine(dir,"en-groups.png"));
+            using(var pd=new PinDialog(f.Choices(),f.db.Pins)){
+                Snap(pd,Path.Combine(dir,"en-pins.png"));
+                var ls=pd.Controls.OfType<CheckedListBox>().Single();
+                Check(ls.Items.Cast<string>().Any(x=>x.Contains("Combo")),"en pin dialog displays Combo");
+            }
+            // Literal "All" group works alongside item 0 ("All") in English mode.
+            f.db.AddGroup("All");f.Reload(false,null);
+            f.firstFilters.Add("All");f.SyncBox(f.groups,f.firstFilters,false);
+            Check(f.groups.SelectedIndex>0&&f.Group=="All","en literal All group");
+        }
+
+        // 3. Live in-place language toggle preserves selection, drafts, filters, search, and updates menus.
+        T.En=false;SyncFont();
+        using(var live=new Window(Library.Default(false))){
+            live.Opacity=0;live.Show();Application.DoEvents();
+            live.EnsureRail();live.rail.Opacity=0;live.rail.ByHover=false;
+            var p0=live.db.Items[0];var p1=live.db.Items[1];
+            live.Toggle(p0);live.preview.Text="unsaved live draft";
+            live.Toggle(p0);live.Toggle(p1);live.preview.Text="active edit draft";
+            live.secondFilters.Add(Library.ComboTag);
+            live.SyncBox(live.tags,live.secondFilters,true);
+            live.dirty=false;live.delay.Stop();
+
+            using(var m=live.BuildOptionsMenu()){
+                var sw=m.MenuItems.Cast<MenuItem>().Single(x=>x.Text=="切换为 English");
+                sw.PerformClick();
+            }
+            Check(T.En&&live.db.Lang=="en"&&live.Font==UiEn&&live.dirty&&live.delay.Enabled,"live switch to en updates state and schedules save");
+            Check(live.tabs[0].Text=="Quick"&&live.manageButton.Text=="Manage Tags"&&live.optionsButton.Text=="Options ▾","live switch updates main controls");
+            Check(live.strip.Controls[0].Text=="Combo"&&live.groups.Items[0].ToString()=="All"&&live.tags.SelectedIndex==1,"live switch updates strip and keeps filter index");
+            Check(live.picked.Count==1&&live.picked[0]==p1&&live.changed&&live.preview.Text=="active edit draft"&&live.drafts[p0]=="unsaved live draft","live switch preserves selection and drafts");
+            Check(live.tray.ContextMenu.MenuItems.Cast<MenuItem>().Any(x=>x.Text=="Collapse")&&live.rail.ContextMenu.MenuItems.Cast<MenuItem>().Any(x=>x.Text=="Quit"),"live switch updates tray and rail menus");
+
+            using(var m=live.BuildOptionsMenu()){
+                var sw=m.MenuItems.Cast<MenuItem>().Single(x=>x.Text=="Switch to 中文");
+                sw.PerformClick();
+            }
+            Check(!T.En&&live.db.Lang=="zh"&&live.Font==UiZh,"live switch back to zh");
+            Check(live.tabs[0].Text=="快捷"&&live.manageButton.Text=="标签管理"&&live.strip.Controls[0].Text=="组合"&&live.tags.SelectedIndex==1,"live switch back restores zh controls");
+            Check(live.picked.Count==1&&live.picked[0]==p1&&live.changed&&live.preview.Text=="active edit draft"&&live.drafts[p0]=="unsaved live draft","live switch back preserves selection and drafts");
+            Check(live.tray.ContextMenu.MenuItems.Cast<MenuItem>().Any(x=>x.Text=="收起"),"live switch back updates tray menu");
+
+            live.drafts.Clear();live.changed=false;live.dirty=false;live.delay.Stop();
+            live.Quit();
+        }
+        T.En=false;SyncFont();
+    }
     static int Test(string dir){
         Directory.CreateDirectory(dir);
+        T.En=false;SyncFont();
         string log=Path.Combine(dir,"result.txt");string path=Path.Combine(dir,"test.json");
         try{
             var d=Library.Default();int n=d.Items.Count;int sets=d.Items.Count(p=>p.Combo);
@@ -542,6 +635,7 @@ public partial class Window {
             TestEditing(dir);
             TestRows(dir);
             TestSearchAndDataProtection();
+            TestLanguage(dir,path);
             using(var f=new Window(Library.Default(),true)){
                 Snap(f,Path.Combine(dir,"window.png"));
                 var click=new MouseEventArgs(MouseButtons.Left,1,5,5,0);
@@ -912,6 +1006,7 @@ public partial class Window {
     }
     static int TestSendE2E(string dir){
         Directory.CreateDirectory(dir);
+        T.En=false;SyncFont();
         string log=Path.Combine(dir,"send-result.txt");
         ClipboardSnapshot userClip=CaptureClipboard();
         if(userClip==null||userClip.Empty){

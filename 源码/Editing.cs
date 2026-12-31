@@ -27,7 +27,7 @@ public partial class Window {
             if(text[i]=='\n'&&++lines>maxLines){cut=i>0&&text[i-1]=='\r'?i-1:i;break;}
         }
         string shownText=cut<len?text.Substring(0,cut).TrimEnd()+"…":text;
-        return unsaved?"[未保存] "+shownText:shownText;
+        return unsaved?T.S("[未保存] ")+shownText:shownText;
     }
     string JoinPicked(bool bodies){
         var sb=new StringBuilder();
@@ -38,6 +38,20 @@ public partial class Window {
         }
         return sb.ToString();
     }
+    void UpdateDesc(){
+        int n=picked.Count;
+        if(n>0)desc.Text=T.F("已选 {0} 条　{1}",n,JoinPicked(false));
+        else if(shown!=null){
+            var sb=new StringBuilder();
+            string sep=T.En?"  ":"　";
+            if(shown.Combo){sb.Append(T.S(Library.ComboTag));sb.Append(sep);}
+            sb.Append(shown.Group);sb.Append(sep);
+            var labels=shown.Labels;
+            for(int i=0;i<labels.Length;i++){if(i>0)sb.Append("  ");sb.Append('#');sb.Append(labels[i]);}
+            desc.Text=sb.ToString();
+        }else desc.Text="";
+        LayoutBody();
+    }
     void RefreshBody(){
         Entry previous=shown;
         if(shown!=null&&changed)drafts[shown]=preview.Text;
@@ -47,16 +61,7 @@ public partial class Window {
         string text;
         if(shown!=null&&drafts.TryGetValue(shown,out text))drafts.Remove(shown);
         else text=original;
-        if(n>0)desc.Text="已选 "+n+" 条　"+JoinPicked(false);
-        else if(shown!=null){
-            var sb=new StringBuilder();
-            if(shown.Combo){sb.Append(Library.ComboTag);sb.Append('　');}
-            sb.Append(shown.Group);sb.Append('　');
-            var labels=shown.Labels;
-            for(int i=0;i<labels.Length;i++){if(i>0)sb.Append("  ");sb.Append('#');sb.Append(labels[i]);}
-            desc.Text=sb.ToString();
-        }else desc.Text="";
-        LayoutBody();
+        UpdateDesc();
         clear.Enabled=n>0||shown!=null;
         preview.ReadOnly=shown==null&&n==0;
         preview.TabStop=!preview.ReadOnly;
@@ -89,8 +94,7 @@ public partial class Window {
     void UpdateActions(){
         bool saving=shown!=null&&changed;
         edit.Image=saving?ActionIcons.Save:ActionIcons.Edit;
-        edit.AccessibleName=saving?"保存":"编辑";
-        tips.SetToolTip(edit,saving?"保存正文  Ctrl+S":"编辑标题、标签和正文  F2");
+        Act(edit,saving?T.S("保存"):T.S("编辑"),saving?T.S("保存正文  Ctrl+S"):T.S("编辑标题、标签和正文  F2"));
         restore.Visible=changed;
         desc.Width=(changed?restore.Left-U(4):preview.Right)-desc.Left;
         UpdateEnabled();
@@ -113,14 +117,14 @@ public partial class Window {
     void SaveBody(){
         if(shown==null||!changed)return;
         string text=preview.Text;
-        if(String.IsNullOrWhiteSpace(text)){Say("正文不能为空");preview.Focus();return;}
+        if(String.IsNullOrWhiteSpace(text)){Say(T.S("正文不能为空"));preview.Focus();return;}
         var p=shown;bool mine=p.Mine,wasDirty=dirty;
         p.Body=text;p.Mine=true;
         if(!Persist()){p.Body=original;p.Mine=mine;dirty=wasDirty;return;}
         original=text;changed=false;
         UpdateActions();
         if(search.TextLength>0||view==4&&!mine)RefreshList(Current);
-        Say("已保存");
+        Say(T.S("已保存"));
     }
     void ForgetDraft(Entry p){
         drafts.Remove(p);
@@ -174,9 +178,9 @@ public partial class Window {
     }
     void DeleteEntries(List<Entry> targets){
         if(targets.Count==0)return;
-        string msg=targets.Count==1?"删除「"+targets[0].Title+"」？":"删除已选的 "+targets.Count+" 条提示词？";
+        string msg=targets.Count==1?T.F("删除「{0}」？",targets[0].Title):T.F("删除已选的 {0} 条提示词？",targets.Count);
         if(!Ask(msg))return;
-        if(RemoveEntries(targets)&&targets.Count>1)Say("已删除 "+targets.Count+" 条");
+        if(RemoveEntries(targets)&&targets.Count>1)Say(T.F("已删除 {0} 条",targets.Count));
     }
     bool RemoveEntries(IEnumerable<Entry> targets){
         var set=new HashSet<Entry>(targets);

@@ -1,4 +1,4 @@
-param([switch]$Check,[switch]$CheckSend)
+﻿param([switch]$Check,[switch]$CheckSend)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $csc=Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -51,6 +51,8 @@ $gw.Flush();$grpBytes=$grpMs.ToArray();$gw.Dispose()
 $manifestBytes=[IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'app.manifest'))
 $res=Join-Path $PSScriptRoot 'Leitschm.res'
 $packed=Join-Path $PSScriptRoot 'phrases.bin'
+$packedEn=Join-Path $PSScriptRoot 'phrases-en.bin'
+$packedLang=Join-Path $PSScriptRoot 'en.bin'
 $icons=Join-Path $PSScriptRoot 'icons.bin'
 $options=@('/out:..\Leitschm.exe')
 if($Check -or $CheckSend){
@@ -79,6 +81,57 @@ try{
     if(!(Test-Path -LiteralPath $seeds -PathType Leaf)){throw "Missing seed file: $seeds"}
     $clean=((Get-Content -LiteralPath $seeds -Encoding UTF8) | ForEach-Object {$_.Trim()} | Where-Object {$_ -ne '' -and $_[0] -ne '#'}) -join "`n"
     [IO.File]::WriteAllBytes($packed,[Text.Encoding]::UTF8.GetBytes($clean))
+
+    $seedsEn=Join-Path $PSScriptRoot 'phrases-en.txt'
+    if(!(Test-Path -LiteralPath $seedsEn -PathType Leaf)){throw "Missing seed file: $seedsEn"}
+    $cleanEn=((Get-Content -LiteralPath $seedsEn -Encoding UTF8) | ForEach-Object {$_.Trim()} | Where-Object {$_ -ne '' -and $_[0] -ne '#'}) -join "`n"
+    [IO.File]::WriteAllBytes($packedEn,[Text.Encoding]::UTF8.GetBytes($cleanEn))
+
+    # Pack en.txt into hash->UTF-8 table and verify zero collisions or missing/unused keys.
+    $langFile=Join-Path $PSScriptRoot 'en.txt'
+    if(!(Test-Path -LiteralPath $langFile -PathType Leaf)){throw "Missing language file: $langFile"}
+    $langMap=New-Object 'Collections.Generic.Dictionary[uint32,string]'
+    $langKeys=New-Object 'Collections.Generic.Dictionary[string,uint32]'
+    foreach($raw in (Get-Content -LiteralPath $langFile -Encoding UTF8)){
+        $line=$raw.TrimEnd("`r","`n")
+        $trimmed=$line.Trim()
+        if($trimmed -eq '' -or $trimmed[0] -eq '#'){continue}
+        $eq=$line.IndexOf('=')
+        if($eq -le 0){throw "Invalid en.txt entry: $line"}
+        $k=$line.Substring(0,$eq).Replace('\n',"`r`n")
+        $v=$line.Substring($eq+1).Replace('\n',"`r`n")
+        if($langKeys.ContainsKey($k)){throw "Duplicate en.txt key: $k"}
+        [uint32]$h=2166136261
+        for($ci=0;$ci -lt $k.Length;$ci++){$h=[uint32]((([uint64]($h -bxor [uint32][char]$k[$ci])) * [uint64]16777619) % [uint64]4294967296)}
+        if($langMap.ContainsKey($h)){throw "Hash collision in en.txt for key: $k"}
+        $langMap[$h]=$v
+        $langKeys[$k]=$h
+    }
+    $usedKeys=New-Object 'Collections.Generic.HashSet[string]'
+    $usedKeys.Add("$([char]0x7EC4)$([char]0x5408)") | Out-Null
+    foreach($cs in (Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' | Where-Object {$_.Name -ne 'Test.cs' -and $_.Name -ne 'Lang.cs'})){
+        $src=Get-Content -LiteralPath $cs.FullName -Raw -Encoding UTF8
+        foreach($m in [regex]::Matches($src,'T\.(?:S|F)\("((?:[^"\\]|\\.)*)"|T\.N\([^,"]+,"((?:[^"\\]|\\.)*)"')){
+            $lit=if($m.Groups[1].Success){$m.Groups[1].Value}else{$m.Groups[2].Value}
+            $unesc=$lit.Replace('\r',"`r").Replace('\n',"`n").Replace('\"','"').Replace('\\','\')
+            if(-not $langKeys.ContainsKey($unesc)){throw "Missing en.txt key in $($cs.Name): $unesc"}
+            $usedKeys.Add($unesc) | Out-Null
+        }
+        foreach($m in [regex]::Matches($src,'(?:TabsZh|JoinZh)=\{"([^}]+)"\}')){
+            foreach($item in ($m.Groups[1].Value -split '","')){
+                if(-not $langKeys.ContainsKey($item)){throw "Missing en.txt key in $($cs.Name): $item"}
+                $usedKeys.Add($item) | Out-Null
+            }
+        }
+    }
+    foreach($k in $langKeys.Keys){
+        if(-not $usedKeys.Contains($k)){throw "Unused en.txt key: $k"}
+    }
+    $lw=New-Object IO.BinaryWriter([IO.File]::Create($packedLang),[Text.Encoding]::UTF8)
+    try{
+        $lw.Write([uint16]$langMap.Count)
+        foreach($kv in $langMap.GetEnumerator()){$lw.Write($kv.Key);$lw.Write($kv.Value)}
+    }finally{$lw.Dispose()}
 
     # Match ActionIcons: palette count + ARGB palette, then per icon: polygon count, color index, point count, x/y bytes.
     $iconNames=@('copy','edit','save','clear','send','new')
@@ -115,9 +168,9 @@ try{
         }
     }finally{$writer.Dispose()}
     $options+="/resource:$icons,icons"
-    & $csc /nologo /target:winexe /platform:anycpu32bitpreferred /optimize+ /codepage:65001 "/win32res:$res" @options /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$packed,phrases" *.cs
+    & $csc /nologo /target:winexe /platform:anycpu32bitpreferred /optimize+ /codepage:65001 "/win32res:$res" @options /r:System.Windows.Forms.dll /r:System.Drawing.dll "/resource:$packed,phrases" "/resource:$packedEn,phrases_en" "/resource:$packedLang,en" *.cs
     if($LASTEXITCODE -ne 0){throw "Build failed"}
-}finally{Remove-Item -LiteralPath $packed,$icons,$res -Force -ErrorAction SilentlyContinue}
+}finally{Remove-Item -LiteralPath $packed,$packedEn,$packedLang,$icons,$res -Force -ErrorAction SilentlyContinue}
 if($Check){
     $p=Start-Process -FilePath '..\check\test.exe' -WorkingDirectory '..\check' -ArgumentList '--test','.' -WindowStyle Hidden -Wait -PassThru
     Get-Content -LiteralPath ..\check\result.txt -Encoding UTF8

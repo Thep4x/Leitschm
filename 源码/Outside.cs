@@ -50,11 +50,11 @@ public partial class Window {
         if(!inside&&Visible&&db.Hover&&!closing&&!suspended)Collapse();
     }
     CheckBox HoverSwitch(){
-        var b=Put(new CheckBox{AccessibleName="悬停展开 · 外点收起",Appearance=Appearance.Button,Checked=db.Hover,
+        var b=Put(new CheckBox{Appearance=Appearance.Button,Checked=db.Hover,
             TextAlign=ContentAlignment.MiddleCenter,BackColor=Silver,AutoSize=false,TabStop=false},325,6,19,17);
         b.Anchor=AnchorStyles.Top|AnchorStyles.Right;
         b.Paint+=OnHoverPaint;
-        tips.SetToolTip(b,b.AccessibleName);StyleHover(b);
+        StyleHover(b);
         b.CheckedChanged+=OnHoverCheckedChanged;
         return b;
     }

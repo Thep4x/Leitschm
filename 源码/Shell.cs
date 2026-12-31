@@ -25,15 +25,16 @@ public partial class Window {
     const uint SWP_NOACTIVATE_KEEP=0x0013; // SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE
     static readonly uint WakeMessage=RegisterWindowMessage(InstanceName());
     static readonly uint[] HotKeys={(uint)Keys.Q,(uint)Keys.P,(uint)Keys.Space};
-    static readonly string[] HotNames={"Ctrl+Alt+Q","Ctrl+Alt+P","Ctrl+Alt+Space","关闭"};
+    static readonly string[] HotKeyNames={"Ctrl+Alt+Q","Ctrl+Alt+P","Ctrl+Alt+Space"};
+    static string HotLabel(int i){return i>=0&&i<HotKeyNames.Length?HotKeyNames[i]:T.S("关闭");}
     static readonly string[] Joiners={"\r\n","\r\n\r\n"," ",""};
-    static readonly string[] JoinNames={"换行","空一行","空格","连续"};
+    static readonly string[] JoinZh={"换行","空一行","空格","连续"};
     Timer delay=new Timer{Interval=550};
     Timer idleTrim=new Timer{Interval=12000};
     Rail rail;
     NotifyIcon tray;
     bool closing,registered,dirty,suspended;
-    string HotName(){return HotNames[db.Hot];}
+    string HotName(){return HotLabel(db.Hot);}
     void SetHot(){
         if(registered)UnregisterHotKey(Handle,29);
         registered=db.Hot!=3&&RegisterHotKey(Handle,29,MOD_NOREPEAT_CTRL_ALT,HotKeys[db.Hot]);
@@ -140,7 +141,7 @@ public partial class Window {
         }
 #endif
         try{db.Save(DataFile,backup);dirty=false;return true;}
-        catch(Exception ex){if(!quiet)Warn("词库未保存，请检查程序目录的写入权限。\r\n"+ex.Message);return false;}
+        catch(Exception ex){if(!quiet)Warn(T.S("词库未保存，请检查程序目录的写入权限。\r\n")+ex.Message);return false;}
     }
     void HoverPanel(){
         if(closing||suspended)return;
@@ -191,7 +192,7 @@ public partial class Window {
     int PendingEdits {get{return drafts.Count+(changed?1:0);}}
     void Quit(){
         int pending=PendingEdits;
-        if(pending>0&&!Ask("还有 "+pending+" 条正文未保存，放弃改动并退出吗？")){
+        if(pending>0&&!Ask(T.N(pending,"还有 {0} 条正文未保存，放弃改动并退出吗？"))){
             BeginInvoke((Action)ResumeDraftEdit);return;
         }
         closing=true;Close();
@@ -217,18 +218,19 @@ public partial class Window {
         try{m.Show(c,p);}finally{SuppressToggleReopen(c);DeferDispose(m);suspended=before;}
     }
     ContextMenu TrayMenu(bool canCollapse){
-        var m=new ContextMenu();m.MenuItems.Add(CmdMenu("打开 Leitschm",Cmd.Open));
-        if(canCollapse)m.MenuItems.Add(CmdMenu("收起",Cmd.Collapse));
+        var m=new ContextMenu();m.MenuItems.Add(CmdMenu(T.S("打开 Leitschm"),Cmd.Open));
+        if(canCollapse)m.MenuItems.Add(CmdMenu(T.S("收起"),Cmd.Collapse));
         m.MenuItems.Add("-");
-        m.MenuItems.Add(CmdMenu("退出",Cmd.Quit));
+        m.MenuItems.Add(CmdMenu(T.S("退出"),Cmd.Quit));
         return m;
     }
     void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;ScheduleSave();}
     void OnToggleAutoEnter(object s,EventArgs e){db.AutoEnter=!db.AutoEnter;UpdateSendTip();ScheduleSave();}
+    void OnToggleLang(object s,EventArgs e){ApplyLanguage(!T.En,true);ScheduleSave();}
     void OnPickHotKey(object s,EventArgs e){
         int i=(int)((MenuItem)s).Tag,old=db.Hot;
         db.Hot=i;SetHot();
-        if(i!=3&&!registered){db.Hot=old;SetHot();Say("快捷键不可用");}
+        if(i!=3&&!registered){db.Hot=old;SetHot();Say(T.S("快捷键不可用"));}
         else ScheduleSave();
     }
     void OnPickJoiner(object s,EventArgs e){
@@ -236,51 +238,56 @@ public partial class Window {
         if(db.Joiner==v)return;
         db.Joiner=v;if(picked.Count>1)RefreshBody();ScheduleSave();
     }
-    void ShowOptions(){
-        if(ConsumeToggleReopen(optionsButton))return;
+    ContextMenu BuildOptionsMenu(){
         var m=new ContextMenu();
-        m.MenuItems.Add("复制后收起",OnToggleAfterCopy).Checked=db.AfterCopy;
-        m.MenuItems.Add("写入后自动按回车",OnToggleAutoEnter).Checked=db.AutoEnter;
-        var hk=m.MenuItems.Add("唤出快捷键");
-        for(int j=0;j<HotNames.Length;j++){
-            var item=new MenuItem(HotNames[j],OnPickHotKey){Tag=j,Checked=db.Hot==j};
+        m.MenuItems.Add(T.S("复制后收起"),OnToggleAfterCopy).Checked=db.AfterCopy;
+        m.MenuItems.Add(T.S("写入后自动按回车"),OnToggleAutoEnter).Checked=db.AutoEnter;
+        var hk=m.MenuItems.Add(T.S("唤出快捷键"));
+        for(int j=0;j<4;j++){
+            var item=new MenuItem(HotLabel(j),OnPickHotKey){Tag=j,Checked=db.Hot==j};
             hk.MenuItems.Add(item);
         }
-        var join=m.MenuItems.Add("组合分隔");
+        var join=m.MenuItems.Add(T.S("组合分隔"));
         for(int j=0;j<Joiners.Length;j++){
-            var item=new MenuItem(JoinNames[j],OnPickJoiner){Tag=Joiners[j],Checked=db.Joiner==Joiners[j]};
+            var item=new MenuItem(T.S(JoinZh[j]),OnPickJoiner){Tag=Joiners[j],Checked=db.Joiner==Joiners[j]};
             join.MenuItems.Add(item);
         }
+        m.MenuItems.Add(T.S("切换为 English"),OnToggleLang);
         m.MenuItems.Add("-");
-        m.MenuItems.Add(CmdMenu("导入合并…",Cmd.Import));
-        m.MenuItems.Add(CmdMenu("导出词库…",Cmd.Export));
-        m.MenuItems.Add("-");m.MenuItems.Add(CmdMenu("退出",Cmd.Quit));
-        Popup(m,optionsButton,new Point(0,optionsButton.Height));
+        m.MenuItems.Add(CmdMenu(T.S("导入合并…"),Cmd.Import));
+        m.MenuItems.Add(CmdMenu(T.S("导出词库…"),Cmd.Export));
+        m.MenuItems.Add("-");m.MenuItems.Add(CmdMenu(T.S("退出"),Cmd.Quit));
+        return m;
+    }
+    void ShowOptions(){
+        if(ConsumeToggleReopen(optionsButton))return;
+        Popup(BuildOptionsMenu(),optionsButton,new Point(0,optionsButton.Height));
     }
     void Transfer(bool export){
         bool before=suspended;suspended=true;
         try{
             using(FileDialog d=export?(FileDialog)new SaveFileDialog():new OpenFileDialog()){
-                d.Filter="Leitschm 词库|*.json|全部文件|*.*";d.RestoreDirectory=true;
+                d.Filter=T.S("Leitschm 词库|*.json|全部文件|*.*");d.RestoreDirectory=true;
                 if(export)d.FileName="Leitschm-"+DateTime.Now.ToString("yyyyMMdd")+".json";
                 try{
                     if(d.ShowDialog(this)!=DialogResult.OK)return;
                     if(export){
-                        if(String.Equals(d.FileName,DataFile,StringComparison.OrdinalIgnoreCase)){Warn("请另选一个备份文件名。");return;}
-                        db.Save(d.FileName,false);Say("已导出");
+                        if(String.Equals(d.FileName,DataFile,StringComparison.OrdinalIgnoreCase)){Warn(T.S("请另选一个备份文件名。"));return;}
+                        db.Save(d.FileName,false);Say(T.S("已导出"));
                     }else{
                         bool wasDirty=dirty;
                         var oldItems=new List<Entry>(db.Items);
                         var oldGroups=new List<string>(db.Groups);
                         int n=db.Merge(Library.Read(d.FileName));
                         if(!Persist()){db.Items=oldItems;db.Groups=oldGroups;dirty=wasDirty;return;}
-                        Reload(false,null);Say("已导入 "+n+" 条");
+                        Reload(false,null);Say(T.F("已导入 {0} 条",n));
                     }
                 }catch(Exception ex){Warn(ex.Message);}
             }
         }finally{suspended=before;}
     }
     [STAThread]public static int Main(string[] args){
+        T.En=T.SystemIsEnglish();
         Init();
 #if CHECK
         if(args.Length==2&&args[0]=="--test")return Test(args[1]);
@@ -294,23 +301,26 @@ public partial class Window {
                 Library db;
                 if(File.Exists(DataFile)){
                     db=Library.Read(DataFile);
+                    T.En=db.Lang=="en";SyncFont();
                     bool hasBuiltin=false;
                     for(int i=0;i<db.Items.Count;i++)if(!db.Items[i].Mine){hasBuiltin=true;break;}
                     if(hasBuiltin){
                         // A running older copy may have saved its cached phrases after the update.
-                        var def=Library.Default().Items;
-                        var defaults=new Dictionary<string,Entry>(def.Count);
-                        for(int i=0;i<def.Count;i++)defaults[def[i].Id]=def[i];
+                        var defaults=new Dictionary<string,Entry>();
+                        foreach(bool en in new[]{false,true}){
+                            var def=Library.Default(en).Items;
+                            for(int i=0;i<def.Count;i++)defaults[def[i].Id]=def[i];
+                        }
                         for(int i=0;i<db.Items.Count;i++){
                             var item=db.Items[i];
                             Entry original;
                             if(!item.Mine&&defaults.TryGetValue(item.Id,out original))item.Body=original.Body;
                         }
                     }
-                }else db=Library.Default();
+                }else db=Library.Default(T.En);
                 Application.Run(new Window(db));return 0;
             }catch(Exception ex){
-                MessageBox.Show("启动失败。若词库损坏，可将 Leitschm.json.bak 的副本恢复为 Leitschm.json。\r\n"+ex.Message,"Leitschm");return 1;
+                MessageBox.Show(T.S("启动失败。若词库损坏，可将 Leitschm.json.bak 的副本恢复为 Leitschm.json。\r\n")+ex.Message,"Leitschm");return 1;
             }
         }
     }

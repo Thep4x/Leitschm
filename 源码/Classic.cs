@@ -13,14 +13,18 @@ public class Classic : Form {
     public static readonly Color Navy=Color.FromArgb(0,0,128);
     public static Icon AppIcon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
     protected Button close,mini;
+    internal static Font UiZh,StrongZh,UiEn,StrongEn;
     public static Font Ui,Strong,TitleFont,CloseFont,MiniFont;
     public static void Init(){
         using(var g=Graphics.FromHwnd(IntPtr.Zero))ScaleFactor=g.DpiX/96;
-        Ui=new Font("Microsoft YaHei UI",9);Strong=new Font(Ui,FontStyle.Bold);
+        UiZh=new Font("Microsoft YaHei UI",9);StrongZh=new Font(UiZh,FontStyle.Bold);
+        UiEn=new Font("Segoe UI",9);StrongEn=new Font(UiEn,FontStyle.Bold);
+        SyncFont();
         TitleFont=new Font("Tahoma",10,FontStyle.Bold);
         CloseFont=new Font("Arial",10,FontStyle.Bold);
         MiniFont=new Font("Arial",9,FontStyle.Bold);
     }
+    public static void SyncFont(){Ui=T.En?UiEn:UiZh;Strong=T.En?StrongEn:StrongZh;}
     public static void Frame(Graphics g,Rectangle r,bool down) {
         ControlPaint.DrawBorder3D(g,r,down?Border3DStyle.Sunken:Border3DStyle.Raised);
     }
@@ -113,20 +117,20 @@ public class Editor:Classic {
     readonly ContextMenu tmenu=new ContextMenu();
     readonly Button pickTag;
     readonly bool combo;
-    public Editor(Entry p,List<string> groups,string[] tags):base(p.Id==null?"新增提示词":"编辑提示词",398,375){
+    public Editor(Entry p,List<string> groups,string[] tags):base(p.Id==null?T.S("新增提示词"):T.S("编辑提示词"),398,375){
         Value=p.Clone();combo=p.Combo;
-        Lab("标题",12,36,44,24);title=Put(new TextBox{Text=p.Title},59,37,326,24);
-        Lab("一级标签",9,68,59,24);group=Drop(70,68,181,true);
+        Lab(T.S("标题"),12,36,44,24);title=Put(new TextBox{Text=p.Title},59,37,326,24);
+        Lab(T.S("一级标签"),9,68,59,24);group=Drop(70,68,181,true);
         group.Items.AddRange(groups.ToArray());group.Text=p.Group;
-        if(combo)Lab(Library.ComboTag,271,68,112,24);
-        Lab("二级标签",9,100,59,24);tag=Put(new TextBox{Text=p.Tags},70,100,315,24);
-        Lab("空格或逗号分隔",59,125,200,18).ForeColor=Color.FromArgb(70,70,70);
+        if(combo)Lab(T.S(Library.ComboTag),271,68,112,24);
+        Lab(T.S("二级标签"),9,100,59,24);tag=Put(new TextBox{Text=p.Tags},70,100,315,24);
+        Lab(T.S("空格或逗号分隔"),59,125,200,18).ForeColor=Color.FromArgb(70,70,70);
         for(int i=0;i<tags.Length;i++)tmenu.MenuItems.Add(new MenuItem(tags[i].Replace("&","&&"),OnPickTagItem){Tag=tags[i]});
-        pickTag=Btn("已有标签 ▾",285,125,100,23,ShowTagMenu);
-        Lab("内容",12,133,44,22);
+        pickTag=Btn(T.S("已有标签 ▾"),285,125,100,23,ShowTagMenu);
+        Lab(T.S("内容"),12,133,44,22);
         body=Put(new TextBox{Multiline=true,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,Text=p.Body,MaxLength=1000000},12,155,373,169);
-        var save=Btn("保存",207,336,85,27,Save);
-        Btn("取消",300,336,85,27,OnCloseClick);
+        var save=Btn(T.S("保存"),207,336,85,27,Save);
+        Btn(T.S("取消"),300,336,85,27,OnCloseClick);
         AcceptButton=save;
     }
     void ShowTagMenu(object s,EventArgs e){
@@ -159,11 +163,11 @@ public class GroupsDialog:Classic {
         using(var d=new Classic(title,368,168)){
             var msg=d.Lab(text,14,36,340,70);
             msg.TextAlign=ContentAlignment.TopLeft;msg.AutoEllipsis=false;
-            var keep=d.Btn("只删标签",14,122,96,28,null);
+            var keep=d.Btn(T.S("只删标签"),14,122,96,28,null);
             keep.DialogResult=DialogResult.Yes;keep.Enabled=allowTagOnly;
-            var all=d.Btn("连同内容删除",118,122,132,28,null);
+            var all=d.Btn(T.S("连同内容删除"),118,122,132,28,null);
             all.DialogResult=DialogResult.No;all.ForeColor=Color.Maroon;
-            var cancel=d.Btn("取消",258,122,96,28,null);
+            var cancel=d.Btn(T.S("取消"),258,122,96,28,null);
             cancel.DialogResult=DialogResult.Cancel;
             d.CancelButton=cancel;
             d.Shown+=FocusCancel;
@@ -177,19 +181,19 @@ public class GroupsDialog:Classic {
     readonly ListBox ls;
     readonly TextBox box;
     readonly Button add,renameButton;
-    public GroupsDialog(Library db):base("标签管理",322,338) {
+    public GroupsDialog(Library db):base(T.S("标签管理"),322,338) {
         this.db=db;
         level=Drop(12,36,298);
-        level.Items.AddRange(new[]{"一级标签","二级标签"});level.SelectedIndex=0;
+        level.Items.AddRange(new[]{T.S("一级标签"),T.S("二级标签")});level.SelectedIndex=0;
         ls=Put(new ListBox{IntegralHeight=false},12,67,298,142);
         box=Put(new TextBox(),12,219,298,25);
         Reset();Changed=false;
         ls.SelectedIndexChanged+=OnSelect;
-        add=Btn("新建",12,250,94,26,OnApplyClick);
-        renameButton=Btn("重命名",114,250,94,26,OnApplyClick);
+        add=Btn(T.S("新建"),12,250,94,26,OnApplyClick);
+        renameButton=Btn(T.S("重命名"),114,250,94,26,OnApplyClick);
         level.SelectedIndexChanged+=OnLevelChanged;
-        Btn("移除",216,250,94,26,RemoveItem);
-        Btn("完成",216,299,94,27,OnCloseClick);
+        Btn(T.S("移除"),216,250,94,26,RemoveItem);
+        Btn(T.S("完成"),216,299,94,27,OnCloseClick);
     }
     void Reset(){
         ls.Items.Clear();
@@ -202,11 +206,11 @@ public class GroupsDialog:Classic {
         string value=box.Text.Trim(),old=(string)ls.SelectedItem;
         if(level.SelectedIndex==1){
             var parts=Entry.Split(value);
-            if(old==null||value==old||value==Library.ComboTag||parts.Length!=1||parts[0]!=value){box.SelectAll();box.Focus();return;}
+            if(old==null||value==old||Library.IsReservedTag(value)||parts.Length!=1||parts[0]!=value){box.SelectAll();box.Focus();return;}
             bool sameCaseDiff=String.Equals(old,value,StringComparison.OrdinalIgnoreCase);
             string existing=null;
             for(int i=0;i<ls.Items.Count;i++){string x=(string)ls.Items[i];if(String.Equals(x,value,StringComparison.OrdinalIgnoreCase)){existing=x;break;}}
-            if(!sameCaseDiff&&existing!=null&&!Confirm(this,"将「"+old+"」合并到「"+existing+"」？"))return;
+            if(!sameCaseDiff&&existing!=null&&!Confirm(this,T.F("将「{0}」合并到「{1}」？",old,existing)))return;
             db.ReplaceTag(old,value);Reset();ls.SelectedItem=value;return;
         }
         if(value==""||db.Groups.Contains(value)||rename&&old==null){box.Focus();box.SelectAll();return;}
@@ -220,26 +224,26 @@ public class GroupsDialog:Classic {
     void OnLevelChanged(object s,EventArgs e){
         bool was=Changed;Reset();Changed=was;add.Visible=level.SelectedIndex==0;
         renameButton.SetBounds(Classic.U(add.Visible?114:12),add.Top,Classic.U(add.Visible?94:196),add.Height);
-        renameButton.Text=add.Visible?"重命名":"重命名 / 合并";
+        renameButton.Text=add.Visible?T.S("重命名"):T.S("重命名 / 合并");
     }
     void RemoveItem(object s,EventArgs e){
         string g=(string)ls.SelectedItem;if(g==null)return;
         if(level.SelectedIndex==1){
             int count=0;
             for(int i=0;i<db.Items.Count;i++)if(Entry.HasLabel(db.Items[i].Labels,g))count++;
-            RemoveChoice choice=count==0?RemoveChoice.TagOnly:AskRemove(this,"移除二级标签",
-                "有 "+count+" 条提示词带有二级标签「"+g+"」。\r\n可只移除该标签并保留内容，或连同这 "+count+" 条内容一起删除。",true);
+            RemoveChoice choice=count==0?RemoveChoice.TagOnly:AskRemove(this,T.S("移除二级标签"),
+                T.N(count,"有 {0} 条提示词带有二级标签「{1}」。\r\n可只移除该标签并保留内容，或连同这 {0} 条内容一起删除。",g),true);
             if(choice==RemoveChoice.Cancel)return;
             db.RemoveTag(g,choice==RemoveChoice.WithItems);Reset();
             return;
         }
         int n=0;
         for(int i=0;i<db.Items.Count;i++)if(db.Items[i].Group==g)n++;
-        RemoveChoice pick=n==0?RemoveChoice.TagOnly:AskRemove(this,"移除一级标签",
-            g=="未分类"
-                ?"「未分类」下有 "+n+" 条提示词，无法只删标签。\r\n如需移除，可连同这 "+n+" 条内容一起删除。"
-                :"一级标签「"+g+"」下有 "+n+" 条提示词。\r\n只删标签会把内容移到「未分类」，也可连同内容一起删除。",
-            g!="未分类");
+        bool isUncat=g==T.S("未分类");
+        RemoveChoice pick=n==0?RemoveChoice.TagOnly:AskRemove(this,T.S("移除一级标签"),
+            isUncat?T.N(n,"「未分类」下有 {0} 条提示词，无法只删标签。\r\n如需移除，可连同这 {0} 条内容一起删除。")
+                   :T.N(n,"一级标签「{1}」下有 {0} 条提示词。\r\n只删标签会把内容移到「未分类」，也可连同内容一起删除。",g),
+            !isUncat);
         if(pick==RemoveChoice.Cancel)return;
         db.RemoveGroup(g,pick==RemoveChoice.WithItems);Reset();
     }

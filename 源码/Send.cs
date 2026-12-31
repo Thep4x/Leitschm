@@ -635,7 +635,7 @@ public partial class Window {
         if(sending||closing||!Visible)return;
         string text=preview.Text;
         if(String.IsNullOrWhiteSpace(text))return;
-        if(!target.HasValue){Say("先点输入框");return;}
+        if(!target.HasValue){Say(T.S("先点输入框"));return;}
         sending=true;
 #if CHECK
         TestLastSendError=null;
@@ -644,14 +644,14 @@ public partial class Window {
         sendText=text;
         sendSnapshot=null;sendSeq=0;sendNative=false;
         try{
-            if(!sendTarget.Valid()){if(!closing)Say("先点输入框");AbortSend();return;}
+            if(!sendTarget.Valid()){if(!closing)Say(T.S("先点输入框"));AbortSend();return;}
             IntPtr matched=sendTarget.MatchingForeground();
             if(matched!=IntPtr.Zero){OnTargetReady(matched);return;}
             IntPtr front=GetForegroundWindow();
             if(front!=IntPtr.Zero&&front!=Handle){
                 uint frontPid;
                 bool own=GetWindowThreadProcessId(front,out frontPid)!=0&&frontPid==GetCurrentProcessId();
-                if(!own&&!IgnoredTargetClass(ClassNameOf(front))){if(!closing)Say("先点输入框");AbortSend();return;}
+                if(!own&&!IgnoredTargetClass(ClassNameOf(front))){if(!closing)Say(T.S("先点输入框"));AbortSend();return;}
             }
             sendActivate=sendTarget.ActiveCandidate();
             AllowSetForegroundWindow(sendTarget.Pid);
@@ -665,7 +665,7 @@ public partial class Window {
         TestLastSendError=ex;
 #endif
         AbortSend();
-        if(!closing&&!IsDisposed)Say("操作未完成");
+        if(!closing&&!IsDisposed)Say(T.S("操作未完成"));
     }
     void OnTargetReady(IntPtr activeWindow){
         sendWindow=activeWindow;
@@ -674,7 +674,7 @@ public partial class Window {
         if(GetWindowThreadProcessId(activeWindow,out resolvedPid)!=0&&resolvedPid!=0)sendPid=resolvedPid;
         bool blocked;string appName;
         InspectProcess(sendPid,out blocked,out appName);
-        if(blocked){Say("高权限窗口请复制");AbortSend();return;}
+        if(blocked){Say(T.S("高权限窗口请复制"));AbortSend();return;}
         sendAutoEnter=db.AutoEnter&&!Terminal(appName);
         sendPasteMode=PasteModeFor(appName);
         sendStep=0;
@@ -687,11 +687,11 @@ public partial class Window {
             return;
         }
         if(closing||!Visible){AbortSend();return;}
-        if(!SendReady()){Say("焦点或按键已变");AbortSend();return;}
+        if(!SendReady()){Say(T.S("焦点或按键已变"));AbortSend();return;}
 
         IntPtr nativeFocus;
         var editKind=InspectNativeEdit(sendWindow,out nativeFocus);
-        if(editKind==NativeEditKind.ReadOnly){Say("输入框只读");AbortSend();return;}
+        if(editKind==NativeEditKind.ReadOnly){Say(T.S("输入框只读"));AbortSend();return;}
         sendNative=editKind==NativeEditKind.Writable;
         if(sendNative){
             OnWriteFinished(SendReady()&&InsertNative(nativeFocus,sendText));
@@ -709,12 +709,12 @@ public partial class Window {
         BeginPaste(before);
     }
     void BeginPaste(uint before){
-        if(sendSnapshot==null||sendSnapshot.Empty){Say("无法备份剪贴板");AbortSend();return;}
+        if(sendSnapshot==null||sendSnapshot.Empty){Say(T.S("无法备份剪贴板"));AbortSend();return;}
         try{
             var data=BuildTransientClipboardData(Entry.Lines(sendText),null);
-            if(!SendReady()||before!=GetClipboardSequenceNumber()){Say("操作已取消");AbortSend();return;}
+            if(!SendReady()||before!=GetClipboardSequenceNumber()){Say(T.S("操作已取消"));AbortSend();return;}
             Clipboard.SetDataObject(data,true,5,40);
-        }catch(ExternalException){Say("剪贴板忙");AbortSend();return;}
+        }catch(ExternalException){Say(T.S("剪贴板忙"));AbortSend();return;}
         sendSeq=GetClipboardSequenceNumber();
         ScheduleSend(SendPhase.ClipboardSettle,35);
     }
@@ -746,7 +746,7 @@ public partial class Window {
     }
     void FinishSend(SendResult result){
         if(result==SendResult.Failed){
-            if(!closing&&Visible)Say("写入失败，请复制");
+            if(!closing&&Visible)Say(T.S("写入失败，请复制"));
             AbortSend();
             return;
         }
@@ -758,8 +758,8 @@ public partial class Window {
         AbortSend();
         if(closing||!Visible)return;
         RecordUse(null);
-        if(result==SendResult.Stopped){Say("未按回车");return;}
-        Say(result==SendResult.Entered?"已按回车":wasNative?"已写入":"已粘贴");
+        if(result==SendResult.Stopped){Say(T.S("未按回车"));return;}
+        Say(result==SendResult.Entered?T.S("已按回车"):wasNative?T.S("已写入"):T.S("已粘贴"));
         if(db.AfterCopy&&!db.Pin)Collapse();
     }
     void OnSendTick(object s,EventArgs e){
@@ -782,14 +782,14 @@ public partial class Window {
                         AllowSetForegroundWindow(sendTarget.Pid);
                         SetForegroundWindow(sendActivate);
                     }
-                    if(++sendStep>=20){if(!closing)Say("先点输入框");AbortSend();return;}
+                    if(++sendStep>=20){if(!closing)Say(T.S("先点输入框"));AbortSend();return;}
                     ScheduleSend(SendPhase.RestorePoll,20);
                     return;
                 }
                 case SendPhase.RestoreSettle:{
                     if(closing||!Visible){AbortSend();return;}
                     if(GetForegroundWindow()!=sendWindow){
-                        Say("先点输入框");
+                        Say(T.S("先点输入框"));
                         AbortSend();
                         return;
                     }
@@ -801,7 +801,7 @@ public partial class Window {
                     return;
                 case SendPhase.ClipboardSettle:{
                     if(closing||!Visible){AbortSend();return;}
-                    if(!SendReady()||sendSeq!=GetClipboardSequenceNumber()){Say("焦点或按键已变");AbortSend();return;}
+                    if(!SendReady()||sendSeq!=GetClipboardSequenceNumber()){Say(T.S("焦点或按键已变"));AbortSend();return;}
                     if(sendPasteMode==PasteKind.CtrlShiftV)StartChord(CtrlShiftModifiers,Keys.V,false,false);
                     else if(sendPasteMode==PasteKind.ShiftInsert)StartChord(ShiftModifier,Keys.Insert,true,false);
                     else StartChord(CtrlModifier,Keys.V,false,false);

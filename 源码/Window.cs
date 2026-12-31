@@ -25,14 +25,14 @@ class SmoothListBox:ListBox {
 public partial class Window:Classic {
     Library db;
     readonly List<Entry> picked=new List<Entry>();
-    int view;
+    int view,resultCount;
     bool busy;
     TextBox search,preview;
     ComboBox groups,tags;
     Button[] tabs=new Button[5];
-    CheckBox pinned;
-    Label status,desc,count;
-    Button clear,save,edit,restore,copy,send,optionsButton;
+    CheckBox pinned,hoverButton;
+    Label status,desc,count,searchLabel;
+    Button clear,save,edit,restore,copy,send,optionsButton,addButton,manageButton,resetButton;
     ListBox list;QuickPanel quick;QuickSplitter quickSplit;
     int splitStartY,splitStartTop,splitBeforeH;
     ToolTip tips=new ToolTip{ShowAlways=true};
@@ -97,31 +97,25 @@ public partial class Window:Classic {
     public Window(Library data,bool test=false):base("Leitschm",390,520,true) {
         db=data; cmdHandler=OnCmd; StartPosition=FormStartPosition.Manual;TopMost=db.Pin;
         MinimumSize=new Size(U(370),U(410));
-        tips.SetToolTip(close,"收到托盘");tips.SetToolTip(mini,"收起  Esc");
-        var hover=HoverSwitch();
-        var add=CmdBtn("",8,32,30,25,Cmd.Add);tips.SetToolTip(add,"新增  Ctrl+N");
-        add.Image=ActionIcons.New;add.AccessibleName="新增";
-        var star=starButton=CmdBtn("",41,32,30,25,Cmd.Star);
-        star.AccessibleName="收藏";tips.SetToolTip(star,"收藏  Ctrl+D");
-        star.Paint+=OnStarPaint;
-        CmdBtn("标签管理",77,32,80,25,Cmd.Manage);
-        optionsButton=CmdBtn("选项 ▾",160,32,70,25,Cmd.Options);
-        pinned=Put(new CheckBox{Text="置顶",Checked=db.Pin},328,33,54,24);pinned.Anchor=AnchorStyles.Right|AnchorStyles.Top;
+        hoverButton=HoverSwitch();
+        addButton=CmdBtn("",8,32,30,25,Cmd.Add);addButton.Image=ActionIcons.New;
+        starButton=CmdBtn("",41,32,30,25,Cmd.Star);
+        starButton.Paint+=OnStarPaint;
+        manageButton=CmdBtn("",77,32,90,25,Cmd.Manage);
+        optionsButton=CmdBtn("",170,32,78,25,Cmd.Options);
+        pinned=Put(new CheckBox{Checked=db.Pin},328,33,54,24);pinned.Anchor=AnchorStyles.Right|AnchorStyles.Top;
         pinned.CheckedChanged+=OnPinnedChanged;
-        Lab("搜索",9,64,37,24);
+        searchLabel=Lab("",9,64,37,24);
         search=Put(new TextBox(),46,65,133,25);search.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
-        tips.SetToolTip(search,"Ctrl+F　多个关键词用空格隔开");
-        var reset=CmdBtn("×",181,64,22,24,Cmd.Reset);
+        resetButton=CmdBtn("×",181,64,22,24,Cmd.Reset);
         groups=Drop(207,65,87);tags=Drop(298,65,84);
-        tips.SetToolTip(reset,"清除筛选");tips.SetToolTip(groups,"一级标签");tips.SetToolTip(tags,"二级标签");
         groups.DropDownWidth=U(155);tags.DropDownWidth=U(140);
-        reset.Anchor=groups.Anchor=tags.Anchor=AnchorStyles.Right|AnchorStyles.Top;
-        string[] names={"快捷","全部","收藏","最近","我的"};
+        resetButton.Anchor=groups.Anchor=tags.Anchor=AnchorStyles.Right|AnchorStyles.Top;
         for(int i=0;i<5;i++){
-            var tb=Put(new Button{Text=names[i],Tag=i,BackColor=Silver,UseVisualStyleBackColor=false,FlatStyle=FlatStyle.Standard,UseMnemonic=false},8+i*58,95,58,25);
+            var tb=Put(new Button{Tag=i,BackColor=Silver,UseVisualStyleBackColor=false,FlatStyle=FlatStyle.Standard,UseMnemonic=false},8+i*58,95,58,25);
             tb.Click+=OnTabClick;tabs[i]=tb;
         }
-        count=Lab("",320,95,62,25);count.TextAlign=ContentAlignment.MiddleRight;count.Anchor=reset.Anchor;
+        count=Lab("",320,95,62,25);count.TextAlign=ContentAlignment.MiddleRight;count.Anchor=resetButton.Anchor;
         list=Put(new SmoothListBox{IntegralHeight=false,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=U(24),BorderStyle=BorderStyle.Fixed3D,OpenCell=OpenTagCell},8,122,374,225);
         list.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
         list.VisibleChanged+=OnListVisibleChanged;
@@ -132,9 +126,8 @@ public partial class Window:Classic {
         quickSplit.MouseUp+=OnSplitUp;
         quickSplit.MouseCaptureChanged+=OnSplitCaptureChanged;
         quickSplit.MouseDoubleClick+=OnSplitDoubleClick;
-        tips.SetToolTip(quickSplit,"拖动调整正文区高度（双击恢复默认）");
         strip=Put(new Panel(),8,122,340,24);
-        choose=CmdBtn("…",354,122,27,23,Cmd.Pins);tips.SetToolTip(choose,"编辑常驻标签");
+        choose=CmdBtn("…",354,122,27,23,Cmd.Pins);
         SizeChanged+=OnWindowSizeChanged;
         quick.Picked=picked.Contains;
         quick.TipText=QuickTipOf;
@@ -145,36 +138,86 @@ public partial class Window:Classic {
         list.MouseMove+=OnListMouseMove;
         list.MouseDoubleClick+=ListDoubleClick;
         desc=Lab("",9,351,370,22);desc.Anchor=AnchorStyles.Left|AnchorStyles.Bottom|AnchorStyles.Right;
-        restore=CmdBtn("还原",324,351,58,22,Cmd.Restore);restore.Anchor=AnchorStyles.Right|AnchorStyles.Bottom;
-        tips.SetToolTip(restore,"放弃本次正文改动");
+        restore=CmdBtn("",324,351,58,22,Cmd.Restore);restore.Anchor=AnchorStyles.Right|AnchorStyles.Bottom;
         preview=Put(new TextBox{Multiline=true,AcceptsReturn=true,MaxLength=1000000,ScrollBars=ScrollBars.Vertical},8,375,374,93);
         preview.Anchor=desc.Anchor;
         preview.TextChanged+=OnPreviewTextChanged;
         edit=CmdBtn("",8,476,36,28,Cmd.Edit);
         clear=CmdBtn("",47,476,36,28,Cmd.Clear);
-        clear.Image=ActionIcons.Clear;clear.AccessibleName="清空";tips.SetToolTip(clear,"清空选择");
-        save=CmdBtn("存为组合",86,476,82,28,Cmd.SaveCombo);
+        clear.Image=ActionIcons.Clear;
+        save=CmdBtn("",86,476,88,28,Cmd.SaveCombo);
         copy=CmdBtn("",275,476,52,28,Cmd.Copy);
-        copy.Image=ActionIcons.Copy;copy.AccessibleName="复制";tips.SetToolTip(copy,"复制  Ctrl+Enter");
+        copy.Image=ActionIcons.Copy;
         send=CmdBtn("",330,476,52,28,Cmd.Send);
-        send.Image=ActionIcons.Send;UpdateSendTip();
+        send.Image=ActionIcons.Send;
         send.Anchor=copy.Anchor=AnchorStyles.Bottom|AnchorStyles.Right;
         new BackgroundClick(quick,quick.Pick);
         new BackgroundClick(list,OnBackgroundListClick);
         for(int i=0;i<tabs.Length;i++)new BackgroundClick(tabs[i]);
-        Control[] bgControls={send,clear,copy,reset,star,restore,pinned,mini,hover};
+        Control[] bgControls={send,clear,copy,resetButton,starButton,restore,pinned,mini,hoverButton};
         for(int i=0;i<bgControls.Length;i++)new BackgroundClick(bgControls[i]);
         clear.Anchor=edit.Anchor=save.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
-        status=Lab("",171,476,101,28);status.Anchor=desc.Anchor;status.TextAlign=ContentAlignment.MiddleCenter;
+        status=Lab("",177,476,95,28);status.Anchor=desc.Anchor;status.TextAlign=ContentAlignment.MiddleCenter;
         status.Click+=OnStatusClick;
         notice.Tick+=OnNoticeTick;
         search.TextChanged+=OnSearchTextChanged;
         InitFilter(groups,firstFilters);InitFilter(tags,secondFilters);
         sendTimer.Tick+=OnSendTick;
         restoreTimer.Tick+=OnRestoreTimerTick;
+        ApplyLanguage(db.Lang=="en",false);
         if(!test)StartShell();else Size=new Size(U(db.W),U(db.H));
         Reload(false,null,false);Tab(0);
         Shown+=OnWindowShownFocus;
+    }
+    static readonly string[] TabsZh={"快捷","全部","收藏","最近","我的"};
+    void Tip(Control c,string s){tips.SetToolTip(c,s);}
+    void Act(Control c,string name,string tip){c.AccessibleName=name;tips.SetToolTip(c,tip);}
+    void ApplyLanguage(bool english,bool live){
+        T.En=english;
+        db.Lang=english?"en":"zh";
+        SyncFont();
+        if(Font!=Ui)Font=Ui;
+        Tip(close,T.S("收到托盘"));Tip(mini,T.S("收起  Esc"));
+        string hv=T.S("悬停展开 · 外点收起");Act(hoverButton,hv,hv);
+        Act(addButton,T.S("新增"),T.S("新增  Ctrl+N"));
+        Act(starButton,T.S("收藏"),T.S("收藏  Ctrl+D"));
+        manageButton.Text=T.S("标签管理");
+        optionsButton.Text=T.S("选项 ▾");
+        pinned.Text=T.S("置顶");
+        searchLabel.Text=T.S("搜索");
+        Tip(search,T.S("Ctrl+F　多个关键词用空格隔开"));
+        Tip(resetButton,T.S("清除筛选"));
+        Tip(groups,T.S("一级标签"));Tip(tags,T.S("二级标签"));
+        for(int i=0;i<tabs.Length;i++)tabs[i].Text=T.S(TabsZh[i]);
+        Tip(quickSplit,T.S("拖动调整正文区高度（双击恢复默认）"));
+        Tip(choose,T.S("编辑常驻标签"));
+        restore.Text=T.S("还原");Tip(restore,T.S("放弃本次正文改动"));
+        Act(clear,T.S("清空"),T.S("清空选择"));
+        save.Text=T.S("存为组合");
+        Act(copy,T.S("复制"),T.S("复制  Ctrl+Enter"));
+        UpdateSendTip();
+        if(!live)return;
+        if(rowPicker!=null)rowPicker.Close();
+        busy=true;
+        try{
+            int gi=groups.SelectedIndex,ti=tags.SelectedIndex;
+            string all=T.S("所有");
+            if(groups.Items.Count>0)groups.Items[0]=all;
+            if(tags.Items.Count>0)tags.Items[0]=all;
+            if(gi>=0&&gi<groups.Items.Count)groups.SelectedIndex=gi;
+            if(ti>=0&&ti<tags.Items.Count)tags.SelectedIndex=ti;
+        }finally{busy=false;}
+        groups.Invalidate();tags.Invalidate();
+        count.Text=T.N(resultCount,"{0} 条");
+        RebuildStrip();
+        quick.ResetWidths();
+        if(view==0)quick.FillItems(Results().ToArray(),false);
+        else list.Invalidate();
+        UpdateDesc();
+        UpdateActions();
+        if(tray!=null){var old=tray.ContextMenu;tray.ContextMenu=TrayMenu(true);if(old!=null)DeferDispose(old);}
+        if(rail!=null){var old=rail.ContextMenu;rail.ContextMenu=TrayMenu(false);if(old!=null)DeferDispose(old);}
+        Invalidate();
     }
     void OnPinnedChanged(object o,EventArgs e){db.Pin=TopMost=pinned.Checked;ScheduleSave();}
     void OnListVisibleChanged(object o,EventArgs e){if(!list.Visible&&rowPicker!=null)rowPicker.Close();}
@@ -202,8 +245,7 @@ public partial class Window:Classic {
     void OnStarPaint(object o,PaintEventArgs e){Glyph.Draw(e.Graphics,starButton.ClientRectangle,true,starLit,false);}
     void OnTabClick(object o,EventArgs e){Tab((int)((Control)o).Tag);}
     void UpdateSendTip(){
-        send.AccessibleName=db.AutoEnter?"发送":"写入";
-        tips.SetToolTip(send,db.AutoEnter?"写入后按 Enter，已有草稿也可能一起发送":"写入刚才的输入框，不按回车");
+        Act(send,db.AutoEnter?T.S("发送"):T.S("写入"),db.AutoEnter?T.S("写入后按 Enter，已有草稿也可能一起发送"):T.S("写入刚才的输入框，不按回车"));
     }
     void PaintItem(object sender,DrawItemEventArgs e){
         if(e.Index<0||e.Index>=list.Items.Count)return;
@@ -229,7 +271,7 @@ public partial class Window:Classic {
         TextRenderer.DrawText(g,p.Title,Ui,new Rectangle(x,r.Y,end-x,r.Height),sel?Color.White:Color.Black,flags);
         if(view==1){
             DrawTagCell(g,r,1,p.Group,sel);
-            DrawTagCell(g,r,2,p.Labels.Length==0?"二级标签":p.Tags,sel);
+            DrawTagCell(g,r,2,p.Labels.Length==0?T.S("二级标签"):p.Tags,sel);
         }else TextRenderer.DrawText(g,p.Group==Library.DefaultGroup?p.Tags:p.Group,Ui,new Rectangle(r.Width-U(113),r.Y,U(84),r.Height),sel?Color.White:Color.DimGray,flags|TextFormatFlags.Right);
         Glyph.Draw(g,new Rectangle(r.Width-U(24),r.Y,U(22),r.Height),true,p.Fav,sel);
         if(focus&&picked.Count>0&&list.Focused)ControlPaint.DrawFocusRectangle(g,r);
@@ -238,9 +280,9 @@ public partial class Window:Classic {
         notice.Stop();
         bool review=!changed&&drafts.Count>0;
         status.Cursor=review?Cursors.Hand:Cursors.Default;
-        tips.SetToolTip(status,review?"继续编辑草稿":null);
-        if(review)status.Text=drafts.Count+" 条未保存";
-        else status.Text=db.Hot!=3&&tray!=null&&!registered?"快捷键不可用":"";
+        tips.SetToolTip(status,review?T.S("继续编辑草稿"):null);
+        if(review)status.Text=T.F("{0} 条未保存",drafts.Count);
+        else status.Text=db.Hot!=3&&tray!=null&&!registered?T.S("快捷键不可用"):"";
     }
     void Say(string s){notice.Stop();status.Cursor=Cursors.Default;tips.SetToolTip(status,null);status.Text=s;notice.Start();}
     void ItemMenu(Control owner,Point where,Entry p){
@@ -250,28 +292,28 @@ public partial class Window:Classic {
     ContextMenu BuildItemMenu(Entry p){
         menuEntry=p;
         var m=new ContextMenu();
-        m.MenuItems.Add(CmdMenu("复制这一条",Cmd.MenuCopy));
-        if(view==0)m.MenuItems.Add(CmdMenu(picked.Contains(p)?"取消选中":"选中",Cmd.MenuToggle));
+        m.MenuItems.Add(CmdMenu(T.S("复制这一条"),Cmd.MenuCopy));
+        if(view==0)m.MenuItems.Add(CmdMenu(picked.Contains(p)?T.S("取消选中"):T.S("选中"),Cmd.MenuToggle));
         if(picked.Count>=2){
-            var merge=CmdMenu("合并已选 "+picked.Count+" 条并另存…",Cmd.SaveCombo);
+            var merge=CmdMenu(T.F("合并已选 {0} 条并另存…",picked.Count),Cmd.SaveCombo);
             merge.Enabled=save.Enabled;m.MenuItems.Add(merge);
         }
-        m.MenuItems.Add(CmdMenu(p.Fav?"取消收藏":"收藏",Cmd.MenuFav));
+        m.MenuItems.Add(CmdMenu(p.Fav?T.S("取消收藏"):T.S("收藏"),Cmd.MenuFav));
         m.MenuItems.Add("-");
-        m.MenuItems.Add(CmdMenu("编辑…",Cmd.MenuEdit));
-        m.MenuItems.Add(CmdMenu("另存副本…",Cmd.MenuClone));
-        m.MenuItems.Add(CmdMenu(picked.Count>=2?"删除这一条…":"删除…",Cmd.MenuDelete));
+        m.MenuItems.Add(CmdMenu(T.S("编辑…"),Cmd.MenuEdit));
+        m.MenuItems.Add(CmdMenu(T.S("另存副本…"),Cmd.MenuClone));
+        m.MenuItems.Add(CmdMenu(picked.Count>=2?T.S("删除这一条…"):T.S("删除…"),Cmd.MenuDelete));
         if(picked.Count>=2)
-            m.MenuItems.Add(CmdMenu("删除已选 "+picked.Count+" 条…",Cmd.DeletePicked));
+            m.MenuItems.Add(CmdMenu(T.F("删除已选 {0} 条…",picked.Count),Cmd.DeletePicked));
         return m;
     }
     ContextMenu BuildPickedMenu(){
         var m=new ContextMenu();
-        var merge=CmdMenu("合并已选 "+picked.Count+" 条并另存…",Cmd.SaveCombo);
+        var merge=CmdMenu(T.F("合并已选 {0} 条并另存…",picked.Count),Cmd.SaveCombo);
         merge.Enabled=save.Enabled;m.MenuItems.Add(merge);
-        m.MenuItems.Add(CmdMenu("删除已选 "+picked.Count+" 条…",Cmd.DeletePicked));
+        m.MenuItems.Add(CmdMenu(T.F("删除已选 {0} 条…",picked.Count),Cmd.DeletePicked));
         m.MenuItems.Add("-");
-        m.MenuItems.Add(CmdMenu("清空选择",Cmd.Clear));
+        m.MenuItems.Add(CmdMenu(T.S("清空选择"),Cmd.Clear));
         return m;
     }
     void ListMouse(object o,MouseEventArgs e){
@@ -317,7 +359,8 @@ public partial class Window:Classic {
                 }
             }finally{list.EndUpdate();busy=false;}
         }
-        count.Text=items.Length+" 条";
+        resultCount=items.Length;
+        count.Text=T.N(resultCount,"{0} 条");
         // A search with no selection doesn't need to rebuild the empty editor.
         if(searching&&picked.Count==0&&shown==null)return;
         SelectionChanged();
@@ -334,8 +377,9 @@ public partial class Window:Classic {
     void Reload(bool keepFilters,Entry current,bool refresh=true){
         busy=true;InvalidateTags();
         groups.Items.Clear();tags.Items.Clear();
-        groups.Items.Add("所有");groups.Items.AddRange(db.Groups.ToArray());
-        tags.Items.Add("所有");tags.Items.Add(Library.ComboTag);tags.Items.AddRange(AllTags);
+        string all=T.S("所有");
+        groups.Items.Add(all);groups.Items.AddRange(db.Groups.ToArray());
+        tags.Items.Add(all);tags.Items.Add(Library.ComboTag);tags.Items.AddRange(AllTags);
         if(!keepFilters){firstFilters.Clear();secondFilters.Clear();}
         SyncBox(groups,firstFilters,false);SyncBox(tags,secondFilters,true);
         busy=false;quick.ResetWidths();RebuildStrip();
@@ -460,12 +504,12 @@ public partial class Window:Classic {
         string s=one==null?preview.Text:BodyOf(one);
         if(String.IsNullOrWhiteSpace(s))return;
 #if CHECK
-        if(TestCopyHook!=null){TestCopyHook(s);RecordUse(one);Say("已复制");return;}
+        if(TestCopyHook!=null){TestCopyHook(s);RecordUse(one);Say(T.S("已复制"));return;}
 #endif
         try {Clipboard.SetDataObject(s,true,5,40);}
-        catch(Exception){Say("剪贴板忙");return;}
+        catch(Exception){Say(T.S("剪贴板忙"));return;}
         RecordUse(one);
-        Say("已复制");
+        Say(T.S("已复制"));
         if(db.AfterCopy&&!db.Pin)Collapse();
     }
     void RecordUse(Entry one){
@@ -498,7 +542,7 @@ public partial class Window:Classic {
                 else if(view!=0&&list.Items.Count>0){
                     if(Current==null)list.SelectedIndex=0;
                     CopyText(Current);
-                }else if(query)Say("没有匹配项");
+                }else if(query)Say(T.S("没有匹配项"));
                 return true;
             case Keys.Space:
                 if(list.Focused){Toggle(Current);return true;}

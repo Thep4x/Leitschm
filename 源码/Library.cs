@@ -37,7 +37,7 @@ public class Entry {
     internal static string JoinTags(IEnumerable<string> tags){
         var sb=new StringBuilder();
         foreach(string t in tags){
-            if(t==Library.ComboTag)continue;
+            if(Library.IsReservedTag(t))continue;
             if(sb.Length>0)sb.Append(' ');
             sb.Append(t);
         }
@@ -58,7 +58,7 @@ public class Entry {
     public bool MatchKeys(string[] keys) {
         foreach(string key in keys){
             if(Has(Title,key)||Has(Group,key)||Has(Tags,key)||Has(Keywords,key))continue;
-            if(Combo&&Has(Library.ComboTag,key))continue;
+            if(Combo&&(Has(Library.ComboTag,key)||Has("Combo",key)))continue;
             if(!Has(Body,key))return false;
         }
         return true;
@@ -66,9 +66,15 @@ public class Entry {
 }
 public class Library {
     public const string DefaultGroup="Default",ComboTag="组合";
+    public static bool IsReservedTag(string tag){
+        return tag==ComboTag||T.En&&String.Equals(tag,"Combo",StringComparison.OrdinalIgnoreCase);
+    }
     public int Version=2;
-    public List<string> Pins=StandardPins();
-    static List<string> StandardPins(){return new List<string>{"2"+ComboTag,"2全量检查","2Debug","2优化","2UI"};}
+    public List<string> Pins=StandardPins(false);
+    static List<string> StandardPins(bool en){
+        return en?new List<string>{"2"+ComboTag,"2Review","2Debug","2Optimize","2UI"}
+                 :new List<string>{"2"+ComboTag,"2全量检查","2Debug","2优化","2UI"};
+    }
     struct EntryKey:IEquatable<EntryKey> {
         readonly string title,group,body,tags;
         readonly bool combo;
@@ -80,7 +86,7 @@ public class Library {
         }
     }
     static readonly UTF8Encoding Utf8NoBom=new UTF8Encoding(false);
-    static InvalidDataException BadJson(){return new InvalidDataException("JSON 格式无效。");}
+    static InvalidDataException BadJson(){return new InvalidDataException(T.S("JSON 格式无效。"));}
     sealed class JsonReader {
         readonly string s;
         int pos;
@@ -202,7 +208,7 @@ public class Library {
         var r=new JsonReader(text);
         if(r.TryNull()){if(!r.AtEnd())throw BadJson();return null;}
         r.Expect('{');
-        var db=new Library{Version=0,Items=null,Groups=null,Recent=null,Pins=null,Joiner=null,Hover=false};
+        var db=new Library{Version=0,Items=null,Groups=null,Recent=null,Pins=null,Joiner=null,Lang=null,Hover=false};
         bool first=true;string key;
         while(r.NextKey(ref first,out key)){
             if(key=="AfterCopy")db.AfterCopy=r.ReadBool();
@@ -216,6 +222,7 @@ public class Library {
                 else{r.Expect('[');var items=new List<Entry>();bool fi=true;while(r.NextSep(ref fi,']'))items.Add(ReadEntry(r));db.Items=items;}
             }
             else if(key=="Joiner")db.Joiner=r.ReadString();
+            else if(key=="Lang")db.Lang=r.ReadString();
             else if(key=="Pin")db.Pin=r.ReadBool();
             else if(key=="Pins")db.Pins=r.ReadStringList();
             else if(key=="QuickH")db.QuickH=r.ReadInt();
@@ -279,7 +286,7 @@ public class Library {
             }
         }
         w.Write(']');
-        F(w,"Joiner",Joiner);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"QuickH",QuickH);F(w,"Recent",Recent);
+        F(w,"Joiner",Joiner);F(w,"Lang",Lang);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"QuickH",QuickH);F(w,"Recent",Recent);
         F(w,"Version",Version);F(w,"W",W);F(w,"X",X);F(w,"Y",Y);
         w.Write('}');
     }
@@ -287,13 +294,14 @@ public class Library {
     public List<string> Recent=new List<string>(), Groups=new List<string>();
     public int X=-100000,Y,W=390,H=509,Hot=0,QuickH=0;
     public bool Pin=false, AfterCopy=false, Hover=true, AutoEnter=false;
-    public string Joiner="\r\n";
-    public static Library Default() {
-        var db=new Library(); string group="",tag="",level1=DefaultGroup;
+    public string Joiner="\r\n",Lang="zh";
+    public static Library Default(bool? english=null) {
+        bool en=english.HasValue?english.Value:T.En;
+        var db=new Library{Lang=en?"en":"zh",Pins=StandardPins(en)}; string group="",tag="",level1=DefaultGroup;
         db.AddGroup(DefaultGroup);
         var byTitle=new Dictionary<string,Entry>();
         var groupTag=new Dictionary<string,string>();
-        using(var file=Assembly.GetExecutingAssembly().GetManifestResourceStream("phrases"))
+        using(var file=Assembly.GetExecutingAssembly().GetManifestResourceStream(en?"phrases_en":"phrases"))
         using(var r=new StreamReader(file,Encoding.UTF8)) {
             string line;
             while((line=r.ReadLine())!=null) {
@@ -301,7 +309,7 @@ public class Library {
                 if(line==""||line[0]=='#')continue;
                 if(line[0]=='['){
                     var h=line.Trim('[',']').Split('|');
-                    group=h[0];tag=h.Length>1?h[1]:"优化";
+                    group=h[0];tag=h.Length>1?h[1]:(en?"Optimize":"优化");
                     level1=h.Length>2&&h[2].Length>0?h[2]:DefaultGroup;
                     db.AddGroup(level1);
                     groupTag[group]=tag;
@@ -387,13 +395,14 @@ public class Library {
         int removed=0;
         if(deleteItems)removed=RemoveMatching(group,true);
         else{
+            string fallback=T.S("未分类");
             bool moved=false;
             for(int i=0;i<Items.Count;i++){
                 if(Items[i].Group!=group)continue;
-                if(group=="未分类")return 0;
-                Items[i].Group="未分类";moved=true;
+                if(group==fallback)return 0;
+                Items[i].Group=fallback;moved=true;
             }
-            if(moved)AddGroup("未分类");
+            if(moved)AddGroup(fallback);
         }
         Groups.Remove(group);
         Pins.Remove("1"+group);
@@ -441,19 +450,19 @@ public class Library {
     }
     public static Library Read(string path) {
         Library db=ParseJson(File.ReadAllText(path,Encoding.UTF8));
-        if(db==null||db.Version!=2||db.Items==null||db.Groups==null||db.Recent==null)throw new InvalidDataException("不是 Leitschm 词库。");
+        if(db==null||db.Version!=2||db.Items==null||db.Groups==null||db.Recent==null)throw new InvalidDataException(T.S("不是 Leitschm 词库。"));
         var cleanGroups=new List<string>(db.Groups.Count);
         var seenGroups=new HashSet<string>();
         for(int i=0;i<db.Groups.Count;i++){
             string g=db.Groups[i];
-            if(String.IsNullOrWhiteSpace(g))throw new InvalidDataException("分组名称为空。");
+            if(String.IsNullOrWhiteSpace(g))throw new InvalidDataException(T.S("分组名称为空。"));
             if(seenGroups.Add(g))cleanGroups.Add(g);
         }
         db.Groups=cleanGroups;
         var ids=new HashSet<string>();
         for(int i=0;i<db.Items.Count;i++){
             var e=db.Items[i];
-            if(e==null||String.IsNullOrWhiteSpace(e.Title)||String.IsNullOrWhiteSpace(e.Id)||!ids.Add(e.Id)||String.IsNullOrWhiteSpace(e.Body)||String.IsNullOrWhiteSpace(e.Group))throw new InvalidDataException("提示词内容不完整或编号重复。");
+            if(e==null||String.IsNullOrWhiteSpace(e.Title)||String.IsNullOrWhiteSpace(e.Id)||!ids.Add(e.Id)||String.IsNullOrWhiteSpace(e.Body)||String.IsNullOrWhiteSpace(e.Group))throw new InvalidDataException(T.S("提示词内容不完整或编号重复。"));
             db.AddGroup(e.Group); e.Tags=e.Tags??"";e.Body=Entry.Lines(e.Body);
         }
         var recent=new List<string>();
@@ -463,9 +472,10 @@ public class Library {
             if(id!=null&&ids.Contains(id)&&seenRecent.Add(id)&&recent.Count<40)recent.Add(id);
         }
         db.Recent=recent;
+        db.Lang=String.Equals(db.Lang,"en",StringComparison.OrdinalIgnoreCase)?"en":"zh";
         var pins=new List<string>();
         var seenPins=new HashSet<string>();
-        var srcPins=db.Pins??StandardPins();
+        var srcPins=db.Pins??StandardPins(db.Lang=="en");
         for(int i=0;i<srcPins.Count;i++){
             string x=srcPins[i];
             if(x!=null&&x.Length>1&&seenPins.Add(x)&&pins.Count<10)pins.Add(x);

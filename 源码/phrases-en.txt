@@ -1,0 +1,20 @@
+# Each line uses '|' to separate title, body, and optional L2 tag (inherits section default when omitted). Title is also used as the built-in entry ID.
+# Section header format: [keywords|default L2 tag|optional L1 group]. \n inside body expands to a newline.
+[review|Review]
+Full Review|Review all modules and core flows thoroughly, ordered by real impact.
+Regression|Run regression checks across the original scenario and related flows.
+Change Summary|Summarize changes, verification results, and any unverified items.
+[debug|Debug]
+Debug First|Reproduce the bug first, locate the root cause, and verify on the original path after fixing.
+Similar Issues|Trace shared dependencies to check for similar bugs and other entry points.
+[optimize|Optimize]
+Code Trim|Merge duplicate logic, simplify implementation, and remove confirmed dead code or assets.
+Perf Profile|Measure actual bottlenecks and idle footprint, then re-test under the same conditions after optimizing.
+[ui|UI]
+UI Polish|Unify control styling and interaction details, eliminating flicker, clipping, and layout shift.
+# Combos use @keywords|title|title+title[|L2 tag] and join in order.
+@review|Project Audit|Full Review+Similar Issues+Change Summary|Review
+@debug|Focused Bugfix|Debug First+Similar Issues+Regression|Debug
+[notice||Notice]
+License & Notice|This project is for personal learning and everyday personal use only.\nCommercial use, repackaging for sale, or redistribution for profit is strictly prohibited.\nDo not use this tool for any unlawful purpose or to infringe on others' rights.\nAuthor: River\nContact me via GitHub
+Quick Guide|Top-right buttons (left to right): cursor toggles hover-expand & click-outside collapse; "_" collapses to a draggable floating icon; "×" hides to the system tray.\nShow & search: Ctrl+Alt+Q toggles the window, Ctrl+F searches, Enter copies the first match, Esc clears search or collapses.\nEdit & insert: click pencil or press F2 to edit (Ctrl+S saves, Ctrl+A selects all); click paper plane to insert into the previous input box (no auto-Enter by default).\nMulti-select & data: pick multiple items to join in order; right-click to batch delete or save as combo. Data lives in Leitschm.json beside the EXE—quit from Options before moving files.
