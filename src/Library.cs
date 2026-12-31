@@ -215,7 +215,6 @@ public class Library {
             else if(key=="AutoEnter")db.AutoEnter=r.ReadBool();
             else if(key=="Groups")db.Groups=r.ReadStringList();
             else if(key=="H")db.H=r.ReadInt();
-            else if(key=="Hot")db.Hot=r.ReadInt();
             else if(key=="Hover")db.Hover=r.ReadBool();
             else if(key=="Items"){
                 if(r.TryNull())db.Items=null;
@@ -274,7 +273,7 @@ public class Library {
         w.Write("\"Version\":");w.Write(Version.ToString(CultureInfo.InvariantCulture));
         if(!promptsOnly){
             F(w,"AfterCopy",AfterCopy);F(w,"AutoEnter",AutoEnter);F(w,"Groups",Groups);
-            F(w,"H",H);F(w,"Hot",Hot);F(w,"Hover",Hover);
+            F(w,"H",H);F(w,"Hover",Hover);
         }else w.Write(",\"Groups\":[],\"Recent\":[]"); // Read rebuilds groups from entries.
         K(w,"Items");w.Write('[');
         if(Items!=null){
@@ -297,7 +296,7 @@ public class Library {
     }
     public List<Entry> Items=new List<Entry>();
     public List<string> Recent=new List<string>(), Groups=new List<string>();
-    public int X=-100000,Y,W=390,H=509,Hot=0,QuickH=0;
+    public int X=-100000,Y,W=390,H=509,QuickH=0;
     public bool Pin=false, AfterCopy=false, Hover=true, AutoEnter=false;
     public string Joiner="\r\n",Lang="zh";
     public static Library Default(bool? english=null) {
@@ -486,7 +485,6 @@ public class Library {
             if(x!=null&&x.Length>1&&seenPins.Add(x)&&pins.Count<10)pins.Add(x);
         }
         db.Pins=pins;
-        if(db.Hot<0||db.Hot>3)db.Hot=0;
         if(db.QuickH<0)db.QuickH=0;
         if(db.Joiner==null)db.Joiner="\r\n";
         return db;

@@ -283,7 +283,7 @@ public partial class Window:Classic {
         status.Cursor=review?Cursors.Hand:Cursors.Default;
         tips.SetToolTip(status,review?T.S("继续编辑草稿"):null);
         if(review)status.Text=T.F("{0} 条未保存",drafts.Count);
-        else status.Text=db.Hot!=3&&tray!=null&&!registered?T.S("快捷键不可用"):"";
+        else status.Text="";
     }
     void Say(string s){notice.Stop();status.Cursor=Cursors.Default;tips.SetToolTip(status,null);status.Text=s;notice.Start();}
     void ItemMenu(Control owner,Point where,Entry p){
@@ -583,12 +583,11 @@ public partial class Window:Classic {
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);ControlPaint.DrawSizeGrip(e.Graphics,Silver,Width-U(17),Height-U(17),U(14),U(14));
     }
-    const int WM_ACTIVATE=0x0006,WM_NCHITTEST=0x0084,WM_INPUT=0x00FF,WM_HOTKEY=0x0312,HTCLIENT=1,HTBOTTOMRIGHT=17;
+    const int WM_ACTIVATE=0x0006,WM_NCHITTEST=0x0084,WM_INPUT=0x00FF,HTCLIENT=1,HTBOTTOMRIGHT=17;
     protected override void WndProc(ref Message m){
         if(m.Msg==WM_MOUSEACTIVATE)RememberTarget(GetForegroundWindow());
-        if(m.Msg==WM_ACTIVATE)OnActivation(m.WParam,m.LParam);
+        if(m.Msg==WM_ACTIVATE)OnActivation(m.LParam);
         if(m.Msg==WM_INPUT&&listening)ReadMouse(m.LParam);
-        if(m.Msg==WM_HOTKEY){ToggleWindow();return;}
         if(m.Msg==WakeMessage&&WakeMessage!=0){OpenPanel();return;}
         base.WndProc(ref m);
         if(m.Msg==WM_NCHITTEST&&m.Result==(IntPtr)HTCLIENT){

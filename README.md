@@ -1,6 +1,6 @@
 # Leitschm
 
-Windows 提示词管理工具。按 `Ctrl+Alt+Q` 唤出，搜索或按标签筛选，再把选中的提示词写入当前输入框。支持多选拼接和中英文界面。
+Windows 提示词管理工具，支持搜索、标签筛选和多选拼接。可开启悬停显示，点击窗口外自动收起。
 
 [下载 Windows 版](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [使用与构建指南](src/README.md) · [English](docs/README.en.md)
 
@@ -8,7 +8,7 @@ Windows 提示词管理工具。按 `Ctrl+Alt+Q` 唤出，搜索或按标签筛�
 
 ### 写入输入框
 
-先把光标放到目标位置，再唤出 Leitschm，选好提示词后点击纸飞机。
+先把光标放到目标位置，在 Leitschm 中选好提示词，点击纸飞机。
 
 ![按标签筛选提示词并写入记事本](docs/insert.gif)
 

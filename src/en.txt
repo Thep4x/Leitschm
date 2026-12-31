@@ -44,7 +44,6 @@ Ctrl+F　多个关键词用空格隔开=Ctrl+F  Separate keywords with spaces
 已选 {0} 项={0} selected
 继续编辑草稿=Resume editing draft
 {0} 条未保存={0} unsaved
-快捷键不可用=Hotkey in use
 复制这一条=Copy item
 选中=Select
 取消选中=Deselect
@@ -59,7 +58,6 @@ Ctrl+F　多个关键词用空格隔开=Ctrl+F  Separate keywords with spaces
 没有匹配项=No match
 
 # Options, tray & file transfer
-关闭=Off
 换行=Newline
 空一行=Blank line
 空格=Space
@@ -71,7 +69,6 @@ Ctrl+F　多个关键词用空格隔开=Ctrl+F  Separate keywords with spaces
 退出=Quit
 复制后收起=Collapse after copy
 写入后自动按回车=Auto-Enter after insert
-唤出快捷键=Global hotkey
 组合分隔=Join separator
 切换为 English=Switch to 中文
 导入合并…=Import & Merge…

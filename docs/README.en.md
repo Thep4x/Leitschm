@@ -4,7 +4,7 @@ A portable prompt manager for Windows 10 and 11. Requires .NET Framework 4.8.
 
 [Download Leitschm.exe](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [中文](../README.md)
 
-Save the executable in a writable folder and run it. Click the target text field, press `Ctrl+Alt+Q`, then search or filter by tag. Select one or more prompts and click the paper plane to insert them in order.
+Save the executable in a writable folder and run it. You can enable hover to expand the floating icon and click outside to collapse the panel. Click the target text field, then search or filter by tag in Leitschm. Select one or more prompts and click the paper plane to insert them in order.
 
 ![Filter and insert a prompt into Notepad](insert.gif)
 

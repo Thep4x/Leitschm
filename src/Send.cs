@@ -172,9 +172,6 @@ public partial class Window {
             if(popup!=IntPtr.Zero&&front==popup&&IsWindowVisible(popup))return front;
             return IntPtr.Zero;
         }
-        public bool IsForeground(){
-            return MatchingForeground()!=IntPtr.Zero;
-        }
     }
 
     sealed class ClipboardSnapshot:IDisposable {
@@ -280,8 +277,7 @@ public partial class Window {
         IntPtr root=GetAncestor(h,GA_ROOT);
         return root!=IntPtr.Zero?root:h;
     }
-    void OnActivation(IntPtr state,IntPtr other){
-        if(((long)state&0xffff)!=0)passiveOpen=false;
+    void OnActivation(IntPtr other){
         // Keep the last valid external target across menus, dialogs, and focus restores.
         if(other!=IntPtr.Zero)RememberTarget(other);
     }

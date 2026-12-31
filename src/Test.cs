@@ -267,7 +267,7 @@ public partial class Window {
             Check(f.send.AccessibleName=="发送"&&f.tips.GetToolTip(f.send).Contains("Enter"),"auto Enter mode");
             f.db.AutoEnter=false;f.UpdateSendTip();
             var fakeExternal=new InputTarget(new IntPtr(12345),999999);
-            f.target=fakeExternal;f.OnActivation(IntPtr.Zero,IntPtr.Zero);
+            f.target=fakeExternal;f.OnActivation(IntPtr.Zero);
             Check(f.target==fakeExternal,"preserve remembered target across menu/deactivation");
             f.target=new InputTarget(f.Handle,GetCurrentProcessId());
             f.send.PerformClick();
@@ -576,6 +576,11 @@ public partial class Window {
             Check(FilterSingle(d,3,a.Group,"小工具","日常 正文").Count()==1,"filters");
             Check(d.Merge(Library.Default())==0,"duplicate merge");
             d.Save(path,false);a.Fav=true;d.Save(path,true);
+            string legacy=File.ReadAllText(path).Insert(1,"\"Hot\":2,");
+            File.WriteAllText(path,legacy);
+            var migrated=Library.Read(path);
+            migrated.Save(path,false);
+            Check(!File.ReadAllText(path).Contains("\"Hot\"")&&migrated.Recent.Contains("new"),"ignore obsolete setting on save");
             var saved=Library.Read(path);Check(saved.Items.Last().Body==a.Body&&saved.Items.Last().Fav,"stored");
             Check(!Library.Read(path+".bak").Items.Last().Fav,"bak");
             var db=Library.Default();Check(db.Merge(saved)==1,"merge");
@@ -779,28 +784,15 @@ public partial class Window {
                     Check(ed.Value.Mine&&ed.Value.Tags=="示例 中文"&&ed.Value.Group=="新组","new item");
                 }
             }
-            string keyState;
-            bool hotkeyWarning;
+            bool listening;
             using(var live=new Window(Library.Default())){
                 live.Opacity=0;
                 Check(live.rail==null,"lazy rail before collapse");
                 live.Show();Application.DoEvents();
                 Check(live.rail==null,"lazy rail after show");
                 live.EnsureRail();live.rail.Opacity=0;live.rail.ByHover=false;
-                hotkeyWarning=!live.registered;
-                keyState=live.registered?"registered":"unavailable";
-                live.db.Hot=1;live.SetHot();hotkeyWarning|=!live.registered;keyState+="  Ctrl+Alt+P="+live.registered;
-                live.db.Hot=2;live.SetHot();hotkeyWarning|=!live.registered;keyState+="  Ctrl+Alt+Space="+live.registered;
-                live.db.Hot=0;live.SetHot();keyState+="  Ctrl+Alt+Q="+live.registered;
-                if(!live.registered){
-                    hotkeyWarning=true;
-                    bool result=RegisterHotKey(live.Handle,33,3,81);
-                    int error=System.Runtime.InteropServices.Marshal.GetLastWin32Error();
-                    keyState+="  simple="+result+" err="+error;
-                    if(result)UnregisterHotKey(live.Handle,33);
-                }
                 live.db.Hover=true;live.db.Pin=true;live.Watch();
-                keyState+=" mouse="+live.listening;
+                listening=live.listening;
                 Check(!live.rail.ContextMenu.MenuItems.Cast<MenuItem>().Any(x=>x.Text=="收起"),"rail menu omits collapse");
                 Check(live.tray.ContextMenu.MenuItems.Cast<MenuItem>().Any(x=>x.Text=="收起"),"tray menu keeps collapse");
                 live.Location=new Point(200,150);
@@ -816,7 +808,7 @@ public partial class Window {
                 Check(live.rail.Width==2*live.mini.Width&&live.rail.Height==2*live.mini.Height,"double rail size "+live.rail.Size);
                 using(var b=new Bitmap(live.rail.Width,live.rail.Height)){live.rail.DrawToBitmap(b,live.rail.ClientRectangle);b.Save(Path.Combine(dir,"rail.png"));}
                 live.HoverPanel();Application.DoEvents();
-                Check(live.Visible&&!live.rail.Visible&&live.passiveOpen&&!live.idleTrim.Enabled,"hover cancels idle trim");
+                Check(live.Visible&&!live.rail.Visible&&!live.idleTrim.Enabled,"hover cancels idle trim");
                 Check(!IsPress(0)&&!IsPress(2)&&!IsPress(0x400)&&IsPress(1)&&IsPress(4),"button flags");
                 live.OutsidePress(true);Check(live.Visible,"hover inside");
                 live.OutsidePress(false);Application.DoEvents();
@@ -826,10 +818,11 @@ public partial class Window {
                 Check(live.Visible&&!live.rail.Visible,"wake");
                 live.Close();Check(!live.Visible&&!live.IsDisposed&&live.idleTrim.Enabled,"tray arms idle trim");
                 live.TrimMemory();
-                live.OpenPanel();Check(live.Visible&&!live.idleTrim.Enabled,"restore");
+                live.OnTrayClick(live.tray,new MouseEventArgs(MouseButtons.Left,1,0,0,0));
+                Check(live.Visible&&!live.idleTrim.Enabled,"tray click restores panel");
                 live.Quit();Check(live.IsDisposed,"exit");
             }
-            File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  Ctrl+Alt+Q="+keyState+(hotkeyWarning?"\r\nWARN: One or more global shortcuts could not be registered. Verify on an interactive desktop.":""));
+            File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  mouse="+listening);
             return 0;
         }catch(Exception ex){File.WriteAllText(log,ex.ToString());return 2;}
     }

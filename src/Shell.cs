@@ -12,8 +12,6 @@ using Timer=System.Windows.Forms.Timer;
 
 namespace Leitschm {
 public partial class Window {
-    [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
-    [DllImport("user32.dll",SetLastError=true)]static extern bool UnregisterHotKey(IntPtr h,int id);
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")]static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern uint RegisterWindowMessage(string id);
@@ -24,26 +22,15 @@ public partial class Window {
         uint n=2166136261;foreach(var c in DataFile.ToUpperInvariant()){n=unchecked((n^c)*16777619);}
         return "Leitschm_8DC1DF_"+n;
     }
-    const uint MOD_NOREPEAT_CTRL_ALT=0x4003;
     const uint SWP_NOACTIVATE_KEEP=0x0013; // SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE
     static readonly uint WakeMessage=RegisterWindowMessage(InstanceName());
-    static readonly uint[] HotKeys={(uint)Keys.Q,(uint)Keys.P,(uint)Keys.Space};
-    static readonly string[] HotKeyNames={"Ctrl+Alt+Q","Ctrl+Alt+P","Ctrl+Alt+Space"};
-    static string HotLabel(int i){return i>=0&&i<HotKeyNames.Length?HotKeyNames[i]:T.S("关闭");}
     static readonly string[] Joiners={"\r\n","\r\n\r\n"," ",""};
     static readonly string[] JoinZh={"换行","空一行","空格","连续"};
     Timer delay=new Timer{Interval=550};
     Timer idleTrim=new Timer{Interval=12000};
     Rail rail;
     NotifyIcon tray;
-    bool closing,registered,dirty,suspended;
-    string HotName(){return HotLabel(db.Hot);}
-    void SetHot(){
-        if(registered)UnregisterHotKey(Handle,29);
-        registered=db.Hot!=3&&RegisterHotKey(Handle,29,MOD_NOREPEAT_CTRL_ALT,HotKeys[db.Hot]);
-        NormalStatus();
-        if(tray!=null)tray.Text="Leitschm"+(registered?"  "+HotName():"");
-    }
+    bool closing,dirty,suspended;
     static int Clamp(int v,int min,int max){return Math.Max(min,Math.Min(v,max));}
     void Fit(){
         Rectangle a=Screen.FromRectangle(Bounds).WorkingArea;
@@ -96,7 +83,7 @@ public partial class Window {
         if(suspended)return;
         delay.Stop();if(dirty)Persist(false,false);
     }
-    void OnShellShown(object s,EventArgs e){SetHot();StartTargetTracking();}
+    void OnShellShown(object s,EventArgs e){StartTargetTracking();}
     void OnWindowClosing(object s,FormClosingEventArgs e){
         bool userClose=e.CloseReason==CloseReason.UserClosing;
         if(!closing&&userClose){e.Cancel=true;Hide();return;}
@@ -105,7 +92,7 @@ public partial class Window {
         AbortSend();
         FlushPendingClipboardRestore();
         if(dirty&&!Persist(!userClose,false)&&userClose){closing=false;e.Cancel=true;OpenPanel();return;}
-        StopTargetTracking();Watch();if(registered)UnregisterHotKey(Handle,29);
+        StopTargetTracking();Watch();
         if(tray!=null){tray.Visible=false;if(tray.ContextMenu!=null)tray.ContextMenu.Dispose();tray.Dispose();tray=null;}
         if(rail!=null){if(rail.ContextMenu!=null)rail.ContextMenu.Dispose();rail.Dispose();rail=null;}
     }
@@ -151,7 +138,6 @@ public partial class Window {
         RememberTarget(GetForegroundWindow());
         if(rail!=null)rail.Hide();Fit();hovering=true;
         try{Show();SetWindowPos(Handle,IntPtr.Zero,0,0,0,0,SWP_NOACTIVATE_KEEP);}finally{hovering=false;}
-        passiveOpen=true;
     }
     bool hovering;
     protected override bool ShowWithoutActivation{get{return hovering;}}
@@ -161,16 +147,9 @@ public partial class Window {
         RememberTarget(GetForegroundWindow());
         if(rail!=null)rail.Hide();Fit();Show();Activate();SetForegroundWindow(Handle);search.Focus();search.SelectAll();
     }
-    void ToggleWindow(){
-        if(suspended)return;
-        if(Visible&&(ContainsFocus||passiveOpen&&target.HasValue&&target.Value.IsForeground())){Collapse();return;}
-        HoverPanel();
-    }
-    bool passiveOpen;
     protected override void Collapse(){
         if(suspended||closing||tray==null)return;
         var r=EnsureRail();if(r==null)return;
-        passiveOpen=false;
         r.Location=ButtonPosition(Screen.FromRectangle(Bounds).WorkingArea);
         r.BlockHover=r.Bounds.Contains(Cursor.Position);
         suspended=true;Hide();r.Show();suspended=false;
@@ -230,12 +209,6 @@ public partial class Window {
     void OnToggleAfterCopy(object s,EventArgs e){db.AfterCopy=!db.AfterCopy;ScheduleSave();}
     void OnToggleAutoEnter(object s,EventArgs e){db.AutoEnter=!db.AutoEnter;UpdateSendTip();ScheduleSave();}
     void OnToggleLang(object s,EventArgs e){ApplyLanguage(!T.En,true);ScheduleSave();}
-    void OnPickHotKey(object s,EventArgs e){
-        int i=(int)((MenuItem)s).Tag,old=db.Hot;
-        db.Hot=i;SetHot();
-        if(i!=3&&!registered){db.Hot=old;SetHot();Say(T.S("快捷键不可用"));}
-        else ScheduleSave();
-    }
     void OnPickJoiner(object s,EventArgs e){
         string v=(string)((MenuItem)s).Tag;
         if(db.Joiner==v)return;
@@ -245,11 +218,6 @@ public partial class Window {
         var m=new ContextMenu();
         m.MenuItems.Add(T.S("复制后收起"),OnToggleAfterCopy).Checked=db.AfterCopy;
         m.MenuItems.Add(T.S("写入后自动按回车"),OnToggleAutoEnter).Checked=db.AutoEnter;
-        var hk=m.MenuItems.Add(T.S("唤出快捷键"));
-        for(int j=0;j<4;j++){
-            var item=new MenuItem(HotLabel(j),OnPickHotKey){Tag=j,Checked=db.Hot==j};
-            hk.MenuItems.Add(item);
-        }
         var join=m.MenuItems.Add(T.S("组合分隔"));
         for(int j=0;j<Joiners.Length;j++){
             var item=new MenuItem(T.S(JoinZh[j]),OnPickJoiner){Tag=Joiners[j],Checked=db.Joiner==Joiners[j]};
