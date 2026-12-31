@@ -56,7 +56,7 @@ public partial class Window:Classic {
     void InvalidateTags(){allTags=null;}
     enum Cmd {
         Add,Star,Manage,Options,Reset,Pins,Restore,Edit,Clear,SaveCombo,Copy,Send,
-        Open,Collapse,Quit,Import,Export,
+        Open,Collapse,Quit,Import,Export,ExportPrompts,
         MenuCopy,MenuToggle,MenuFav,MenuEdit,MenuClone,MenuDelete,DeletePicked
     }
     EventHandler cmdHandler;
@@ -85,6 +85,7 @@ public partial class Window:Classic {
             case Cmd.Quit:Quit();break;
             case Cmd.Import:Transfer(false);break;
             case Cmd.Export:Transfer(true);break;
+            case Cmd.ExportPrompts:Transfer(true,true);break;
             case Cmd.MenuCopy:if(menuEntry!=null)CopyText(menuEntry);break;
             case Cmd.MenuToggle:Toggle(menuEntry);break;
             case Cmd.MenuFav:Favorite(menuEntry);break;

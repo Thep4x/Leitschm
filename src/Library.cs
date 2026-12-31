@@ -269,10 +269,13 @@ public class Library {
         for(int i=0;i<list.Count;i++){if(i>0)w.Write(',');WriteStr(w,list[i]);}
         w.Write(']');
     }
-    void WriteJson(TextWriter w){
+    void WriteJson(TextWriter w,bool promptsOnly){
         w.Write('{');
-        F(w,"AfterCopy",AfterCopy,false);F(w,"AutoEnter",AutoEnter);F(w,"Groups",Groups);
-        F(w,"H",H);F(w,"Hot",Hot);F(w,"Hover",Hover);
+        w.Write("\"Version\":");w.Write(Version.ToString(CultureInfo.InvariantCulture));
+        if(!promptsOnly){
+            F(w,"AfterCopy",AfterCopy);F(w,"AutoEnter",AutoEnter);F(w,"Groups",Groups);
+            F(w,"H",H);F(w,"Hot",Hot);F(w,"Hover",Hover);
+        }else w.Write(",\"Groups\":[],\"Recent\":[]"); // Read rebuilds groups from entries.
         K(w,"Items");w.Write('[');
         if(Items!=null){
             for(int i=0;i<Items.Count;i++){
@@ -280,14 +283,16 @@ public class Library {
                 var e=Items[i];
                 if(e==null){w.Write("null");continue;}
                 w.Write('{');
-                F(w,"Body",e.Body,false);F(w,"Combo",e.Combo);F(w,"Fav",e.Fav);F(w,"Group",e.Group);
-                F(w,"Id",e.Id);F(w,"Keywords",e.Keywords);F(w,"Mine",e.Mine);F(w,"Tags",e.Tags);F(w,"Title",e.Title);
+                F(w,"Body",e.Body,false);F(w,"Combo",e.Combo);if(!promptsOnly)F(w,"Fav",e.Fav);F(w,"Group",e.Group);
+                F(w,"Id",promptsOnly?"p"+i.ToString(CultureInfo.InvariantCulture):e.Id);
+                F(w,"Keywords",e.Keywords);if(!promptsOnly)F(w,"Mine",e.Mine);F(w,"Tags",e.Tags);F(w,"Title",e.Title);
                 w.Write('}');
             }
         }
         w.Write(']');
+        if(promptsOnly){w.Write('}');return;}
         F(w,"Joiner",Joiner);F(w,"Lang",Lang);F(w,"Pin",Pin);F(w,"Pins",Pins);F(w,"QuickH",QuickH);F(w,"Recent",Recent);
-        F(w,"Version",Version);F(w,"W",W);F(w,"X",X);F(w,"Y",Y);
+        F(w,"W",W);F(w,"X",X);F(w,"Y",Y);
         w.Write('}');
     }
     public List<Entry> Items=new List<Entry>();
@@ -486,12 +491,12 @@ public class Library {
         if(db.Joiner==null)db.Joiner="\r\n";
         return db;
     }
-    public void Save(string path,bool backup) {
+    public void Save(string path,bool backup,bool promptsOnly=false) {
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var stream=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             using(var writer=new StreamWriter(stream,Utf8NoBom)){
-                WriteJson(writer);writer.Flush();stream.Flush(true);
+                WriteJson(writer,promptsOnly);writer.Flush();stream.Flush(true);
             }
             if(File.Exists(path))File.Replace(tmp,path,backup?path+".bak":null);
             else File.Move(tmp,path);

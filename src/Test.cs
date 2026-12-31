@@ -578,6 +578,13 @@ public partial class Window {
             var saved=Library.Read(path);Check(saved.Items.Last().Body==a.Body&&saved.Items.Last().Fav,"stored");
             Check(!Library.Read(path+".bak").Items.Last().Fav,"bak");
             var db=Library.Default();Check(db.Merge(saved)==1,"merge");
+            saved.Groups.Add("unused-private-group");
+            saved.Save(path,false,true);
+            string shared=File.ReadAllText(path);
+            Check(!shared.Contains("unused-private-group")&&!shared.Contains("\"new\"")&&!shared.Contains("\"Fav\"")&&!shared.Contains("\"AutoEnter\"")&&!shared.Contains("\"Pins\"")&&!shared.Contains("\"X\""),"share strips metadata");
+            var prompts=Library.Read(path);
+            Check(prompts.Recent.Count==0&&prompts.Items.Last().Body==a.Body&&prompts.Items.Last().Tags==a.Tags&&prompts.Items.Last().Group==a.Group&&!prompts.Items.Last().Fav&&Library.Default().Merge(prompts)==1,"share roundtrip");
+            Check(saved.Items.Last().Fav&&saved.Recent.Contains("new"),"share keeps original");
             // Regression: Read deduplicates groups and prunes stale Recent ids.
             saved.Groups.Add(Library.DefaultGroup);saved.Recent.Add("missing-id");saved.Save(path,false);
             var cleaned=Library.Read(path);
@@ -772,17 +779,20 @@ public partial class Window {
                 }
             }
             string keyState;
+            bool hotkeyWarning;
             using(var live=new Window(Library.Default())){
                 live.Opacity=0;
                 Check(live.rail==null,"lazy rail before collapse");
                 live.Show();Application.DoEvents();
                 Check(live.rail==null,"lazy rail after show");
                 live.EnsureRail();live.rail.Opacity=0;live.rail.ByHover=false;
-                keyState=live.registered?"registered":"in use";
-                live.db.Hot=1;live.SetHot();keyState+="  Ctrl+Alt+P="+live.registered;
-                live.db.Hot=2;live.SetHot();keyState+="  Ctrl+Alt+Space="+live.registered;
+                hotkeyWarning=!live.registered;
+                keyState=live.registered?"registered":"unavailable";
+                live.db.Hot=1;live.SetHot();hotkeyWarning|=!live.registered;keyState+="  Ctrl+Alt+P="+live.registered;
+                live.db.Hot=2;live.SetHot();hotkeyWarning|=!live.registered;keyState+="  Ctrl+Alt+Space="+live.registered;
                 live.db.Hot=0;live.SetHot();keyState+="  Ctrl+Alt+Q="+live.registered;
                 if(!live.registered){
+                    hotkeyWarning=true;
                     bool result=RegisterHotKey(live.Handle,33,3,81);
                     int error=System.Runtime.InteropServices.Marshal.GetLastWin32Error();
                     keyState+="  simple="+result+" err="+error;
@@ -818,7 +828,7 @@ public partial class Window {
                 live.OpenPanel();Check(live.Visible&&!live.idleTrim.Enabled,"restore");
                 live.Quit();Check(live.IsDisposed,"exit");
             }
-            File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  Ctrl+Alt+Q="+keyState);
+            File.WriteAllText(log,"PASS  bits="+(IntPtr.Size*8)+"  phrases="+(n-sets)+"  combos="+sets+"  groups="+(d.Groups.Count-1)+"  dpi="+ScaleFactor+"  Ctrl+Alt+Q="+keyState+(hotkeyWarning?"\r\nWARN: One or more global shortcuts could not be registered. Verify on an interactive desktop.":""));
             return 0;
         }catch(Exception ex){File.WriteAllText(log,ex.ToString());return 2;}
     }

@@ -255,7 +255,8 @@ public partial class Window {
         m.MenuItems.Add(T.S("切换为 English"),OnToggleLang);
         m.MenuItems.Add("-");
         m.MenuItems.Add(CmdMenu(T.S("导入合并…"),Cmd.Import));
-        m.MenuItems.Add(CmdMenu(T.S("导出词库…"),Cmd.Export));
+        m.MenuItems.Add(CmdMenu(T.S("仅导出提示词…"),Cmd.ExportPrompts));
+        m.MenuItems.Add(CmdMenu(T.S("导出完整备份…"),Cmd.Export));
         m.MenuItems.Add("-");m.MenuItems.Add(CmdMenu(T.S("退出"),Cmd.Quit));
         return m;
     }
@@ -263,17 +264,17 @@ public partial class Window {
         if(ConsumeToggleReopen(optionsButton))return;
         Popup(BuildOptionsMenu(),optionsButton,new Point(0,optionsButton.Height));
     }
-    void Transfer(bool export){
+    void Transfer(bool export,bool promptsOnly=false){
         bool before=suspended;suspended=true;
         try{
             using(FileDialog d=export?(FileDialog)new SaveFileDialog():new OpenFileDialog()){
                 d.Filter=T.S("Leitschm 词库|*.json|全部文件|*.*");d.RestoreDirectory=true;
-                if(export)d.FileName="Leitschm-"+DateTime.Now.ToString("yyyyMMdd")+".json";
+                if(export)d.FileName=(promptsOnly?"Leitschm-prompts-":"Leitschm-")+DateTime.Now.ToString("yyyyMMdd")+".json";
                 try{
                     if(d.ShowDialog(this)!=DialogResult.OK)return;
                     if(export){
-                        if(String.Equals(d.FileName,DataFile,StringComparison.OrdinalIgnoreCase)){Warn(T.S("请另选一个备份文件名。"));return;}
-                        db.Save(d.FileName,false);Say(T.S("已导出"));
+                        if(String.Equals(d.FileName,DataFile,StringComparison.OrdinalIgnoreCase)||String.Equals(d.FileName,DataFile+".bak",StringComparison.OrdinalIgnoreCase)){Warn(T.S("请另选一个备份文件名。"));return;}
+                        db.Save(d.FileName,false,promptsOnly);Say(T.S("已导出"));
                     }else{
                         bool wasDirty=dirty;
                         var oldItems=new List<Entry>(db.Items);

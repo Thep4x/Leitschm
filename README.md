@@ -1,29 +1,21 @@
 # Leitschm
 
-极简轻量的 Windows 提示词常驻小工具。基于系统自带 .NET Framework 4.8 与 WinForms，单文件约 100 KB，零外部依赖，即开即用。
+Windows 提示词管理工具。按 `Ctrl+Alt+Q` 唤出，搜索或按标签筛选，再把选中的提示词写入当前输入框。支持多选拼接和中英文界面。
 
-![预览](src/preview.png)
+[下载 Windows 版](https://github.com/Thep4x/Leitschm/releases/latest/download/Leitschm.exe) · [使用与构建指南](src/README.md) · [English](docs/README.en.md)
 
-## 特点
+适用于 Windows 10 / 11，需要 .NET Framework 4.8。将 `Leitschm.exe` 放在可写目录，双击运行。
 
-- **单文件便携**：直接运行 `Leitschm.exe`，数据保存在同目录 `Leitschm.json`（自动备份 `Leitschm.json.bak`）。
-- **随时唤出**：支持全局快捷键（默认 `Ctrl+Alt+Q`）、悬浮图标悬停展开、外点自动收起与托盘驻留。
-- **高效筛选与管理**：两级标签筛选、常驻标签栏、关键词搜索、多选按序拼接/批量删除、行内编辑、草稿暂存，以及移除标签时可选保留或连同内容删除。
-- **内置词库**：自带 10 条精简常用提示词与预设组合（归入「Default」，4 个基础标签）及「使用须知」一级标签（中英双语授权声明与操作说明），支持导出、导入合并与自定义管理。
-- **中英双语界面**：首次启动自动跟随系统语言，在「选项 → 切换为 English / Switch to 中文」中点击即可即时切换，不影响已有词库内容。
-- **写入输入框**：先把光标放到目标位置，唤出工具，选好正文后点纸飞机。默认只写入文字。如需同时发送，可勾选「选项 → 写入后自动按回车」。
+### 写入输入框
 
-## 从源码构建
+先把光标放到目标位置，再唤出 Leitschm，选好提示词后点击纸飞机。
 
-Windows 10 / 11 使用系统自带 C# 编译器即可直接构建，无需额外安装 SDK：
+![按标签筛选提示词并写入记事本](docs/insert.gif)
 
-```powershell
-cd src
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-```
+### 写入后自动发送
 
-完整快捷键与使用说明见 [src/README.md](src/README.md)。
+在「选项」中开启「写入后自动按回车」。默认关闭，开启后输入框里的草稿也可能一起发出。
 
-## 授权说明
+![开启自动回车并在聊天窗口发送提示词](docs/send.gif)
 
-本项目仅限个人学习与日常自用，严禁任何形式的商业使用、打包售卖或二次分发牟利。详见 [LICENSE](LICENSE)。
+词库和备份以明文保存在程序目录。[数据与隐私](PRIVACY.md) · [仅限个人非商业使用](LICENSE)

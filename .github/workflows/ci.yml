@@ -3,12 +3,18 @@ name: Build and Check
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build release binary
         shell: powershell
         working-directory: src
@@ -17,3 +23,10 @@ jobs:
         shell: powershell
         working-directory: src
         run: .\build.ps1 -Check
+      - name: Run cross-process input tests
+        if: github.event_name == 'workflow_dispatch'
+        shell: powershell
+        working-directory: src
+        run: |
+          Set-Clipboard -Value 'Leitschm CI clipboard fixture'
+          .\build.ps1 -CheckSend

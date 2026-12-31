@@ -17,7 +17,13 @@ English Terms
    - Using this software for any unlawful purpose or to infringe upon the rights
      of others is strictly prohibited.
 
-3. Disclaimer:
+3. Sharing and contributions:
+   Free redistribution of original or modified copies requires prior permission
+   from the author. You may fork the project on GitHub for personal use and
+   submit changes to the original repository by pull request. Use for an
+   employer, a client or a business is outside the personal-use permission.
+
+4. Disclaimer:
    THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
    IMPLIED. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR
    OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
@@ -33,7 +39,12 @@ English Terms
    - 严禁对本软件（原版或修改版）进行打包售卖或二次分发牟利。
    - 严禁将本软件用于任何违反法律法规或侵害他人权益的用途。
 
-3. 免责声明：
+3. 分享与贡献：
+   免费再分发原版或修改版须事先获得作者许可。允许为个人自用在 GitHub 上
+   Fork 本项目，并通过 Pull Request 向原仓库提交修改。为雇主、客户或企业
+   开展工作不属于个人自用的授权范围。
+
+4. 免责声明：
    本软件按“原样”提供，不附带任何明示或暗示的担保。在任何情况下，作者均不对
    因使用本软件而产生的任何索赔、损害或其他责任承担义务。
 

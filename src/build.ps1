@@ -173,7 +173,9 @@ try{
 }finally{Remove-Item -LiteralPath $packed,$packedEn,$packedLang,$icons,$res -Force -ErrorAction SilentlyContinue}
 if($Check){
     $p=Start-Process -FilePath '..\check\test.exe' -WorkingDirectory '..\check' -ArgumentList '--test','.' -WindowStyle Hidden -Wait -PassThru
-    Get-Content -LiteralPath ..\check\result.txt -Encoding UTF8
+    Get-Content -LiteralPath ..\check\result.txt -Encoding UTF8 | ForEach-Object {
+        if($_ -like "WARN:*"){Write-Warning $_}else{Write-Output $_}
+    }
     if($p.ExitCode -ne 0){throw 'Tests failed'}
 }
 if($CheckSend){
