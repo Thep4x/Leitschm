@@ -1194,17 +1194,20 @@ public partial class Window {
                         Check(afterEmpty!=null&&afterEmpty.GetFormats(false).Length==0,"11b empty clipboard restored");
 
                         // 11c. HTML rich text
-                        const string htmlData="Version:0.9\r\nStartHTML:00000097\r\nEndHTML:00000147\r\nStartFragment:00000111\r\nEndFragment:00000131\r\n<html><body><!--StartFragment--><b>富文本</b><!--EndFragment--></body></html>";
+                        const string htmlData="Version:0.9\r\nStartHTML:00000097\r\nEndHTML:00000177\r\nStartFragment:00000129\r\nEndFragment:00000145\r\n<html><body><!--StartFragment--><b>富文本</b><!--EndFragment--></body></html>";
                         var richObj=new DataObject();
                         richObj.SetData(DataFormats.UnicodeText,true,"富文本");
                         richObj.SetData(DataFormats.Html,false,htmlData);
                         Clipboard.SetDataObject(richObj,true,5,30);
+                        string originalHtml=Clipboard.GetText(TextDataFormat.Html);
+                        Check(originalHtml.TrimEnd('\0')==htmlData,"11c HTML fixture length="+originalHtml.Length);
                         rpc("CLEAR");await focusRecv("A","custom");
                         await clickBackgroundSend();
                         Check(await WaitUntilAsync(()=>f.pendingRestore==null,1500),"11c restore timer");
                         var afterRich=Clipboard.GetDataObject();
                         Check(afterRich!=null&&(string)afterRich.GetData(DataFormats.UnicodeText)=="富文本"&&
-                              (string)afterRich.GetData(DataFormats.Html)==htmlData,"11c html rich text restored");
+                              Clipboard.GetText(TextDataFormat.Html)==originalHtml,"11c HTML restore lengths "+originalHtml.Length+"/"+Clipboard.GetText(TextDataFormat.Html).Length);
+                        Check(ReceiverState.Parse(rpc("STATE")).PasteA==1,"11c paste expected");
 
                         // 11d. Bitmap image
                         using(var bmp=new Bitmap(16,16)){
