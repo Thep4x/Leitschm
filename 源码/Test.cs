@@ -470,10 +470,10 @@ public partial class Window {
     static void TestLanguage(string dir,string path){
         // 1. English seed library structure and Lang persistence.
         var enDb=Library.Default(true);
-        Check(enDb.Lang=="en"&&enDb.Items.Count==12&&enDb.Items.Count(p=>p.Combo)==2,"en seed counts");
+        Check(enDb.Lang=="en"&&enDb.Items.Count==14&&enDb.Items.Count(p=>p.Combo)==2,"en seed counts");
         Check(enDb.AllTags().Length==4&&enDb.Groups.Count==2&&enDb.Groups.Contains("Notice"),"en seed tags and notice group");
         var enNotices=FilterSingle(enDb,1,"Notice",null,"").ToList();
-        Check(enNotices.Count==2&&enNotices[0].Body.Contains("River")&&enNotices[1].Body.Contains("\r\n"),"en notice entries");
+        Check(enNotices.Count==4&&enNotices[0].Body.Contains("https://github.com/Thep4x")&&enNotices[1].Body.Contains("通过GitHub与我联系：https://github.com/Thep4x")&&enNotices[2].Body.Contains("\r\n")&&enNotices[3].Body.Contains("\r\n"),"en bilingual notice entries");
         Check(FilterSingle(enDb,1,"Default",null,"combo").Count()==2,"search english combo keyword");
         enDb.Save(path,false);
         Check(Library.Read(path).Lang=="en","persist en lang");
@@ -501,7 +501,7 @@ public partial class Window {
             Check(f.save.Right<f.status.Left&&f.status.Right<f.copy.Left,"en toolbar geometry");
             Check(f.strip.Controls.Count==5&&f.strip.Controls[0].Text=="Combo","en strip displays Combo");
             Check(f.groups.Items[0].ToString()=="All"&&f.tags.Items[0].ToString()=="All","en filter dropdowns");
-            Check(f.count.Text=="12 items","en item count");
+            Check(f.count.Text=="14 items","en item count");
             Snap(f,Path.Combine(dir,"en-window.png"));
             f.Tab(1);f.Size=new Size(U(370),U(438));
             f.list.SelectedIndex=0;
@@ -565,9 +565,9 @@ public partial class Window {
         string log=Path.Combine(dir,"result.txt");string path=Path.Combine(dir,"test.json");
         try{
             var d=Library.Default();int n=d.Items.Count;int sets=d.Items.Count(p=>p.Combo);
-            Check(n==12&&sets==2&&d.AllTags().Length==4&&d.Groups.Count==2&&d.Groups.Contains("使用须知"),"seed count and tags");
+            Check(n==14&&sets==2&&d.AllTags().Length==4&&d.Groups.Count==2&&d.Groups.Contains("使用须知"),"seed count and tags");
             var notices=FilterSingle(d,1,"使用须知",null,"").ToList();
-            Check(notices.Count==2&&notices[0].Body.Contains("River")&&notices[0].Body.Contains("通过GitHub与我联系")&&notices[1].Body.Contains("\r\n"),"notice group entries");
+            Check(notices.Count==4&&notices[0].Body.Contains("River")&&notices[0].Body.Contains("通过GitHub与我联系：https://github.com/Thep4x")&&notices[1].Body.Contains("https://github.com/Thep4x")&&notices[2].Body.Contains("\r\n")&&notices[3].Body.Contains("\r\n"),"notice group entries");
             Check(d.Items.Select(p=>p.Id).Distinct().Count()==n,"ids");
             Check(FilterSingle(d,1,"Default","Debug","集中").Any(),"Debug combos");
             var a=new Entry{Id="new",Title="测试",Group="中文分组",Body="正文\r\n第二行",Tags="日常 小工具",Mine=true};
@@ -740,7 +740,7 @@ public partial class Window {
                 f.Size=new Size(U(390),U(509));
                 f.Tab(0);
                 f.ClearSelection();
-                f.quick.SelectItem(11,click);
+                f.quick.SelectItem(12,click);
                 int defaultPreviewH=f.preview.Height,defaultQuickH=f.quick.Height;
                 Check(f.quickSplit.Visible&&f.quick.Bottom==f.quickSplit.Top&&f.quickSplit.Bottom==f.desc.Top,"default quick splitter geometry");
                 f.db.QuickH=220;f.LayoutQuickBody();
