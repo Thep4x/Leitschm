@@ -2,7 +2,7 @@
 
 极简轻量的 Windows 提示词常驻小工具。基于系统自带 .NET Framework 4.8 与 WinForms，单文件约 100 KB，零外部依赖，即开即用。
 
-![预览](源码/预览.png)
+![预览](src/preview.png)
 
 ## 特点
 
@@ -18,8 +18,12 @@
 Windows 10 / 11 使用系统自带 C# 编译器即可直接构建，无需额外安装 SDK：
 
 ```powershell
-cd 源码
+cd src
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-完整快捷键与使用说明见 [源码/README.md](源码/README.md)。
+完整快捷键与使用说明见 [src/README.md](src/README.md)。
+
+## 授权说明
+
+本项目仅限个人学习与日常自用，严禁任何形式的商业使用、打包售卖或二次分发牟利。详见 [LICENSE](LICENSE)。

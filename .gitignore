@@ -12,12 +12,12 @@ Leitschm.exe
 *.old
 *.prev
 check/
-源码/*.ico
-源码/*.res
-源码/phrases.bin
-源码/phrases-en.bin
-源码/en.bin
-源码/icons.bin
+src/*.ico
+src/*.res
+src/phrases.bin
+src/phrases-en.bin
+src/en.bin
+src/icons.bin
 
 # 编辑器与系统临时文件
 .vs/

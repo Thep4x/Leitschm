@@ -77,7 +77,7 @@ try{
         }
     }finally{$rw.Dispose()}
 
-    $seeds=Join-Path $PSScriptRoot ("$([char]0x77ED)$([char]0x53E5).txt")
+    $seeds=Join-Path $PSScriptRoot 'phrases-zh.txt'
     if(!(Test-Path -LiteralPath $seeds -PathType Leaf)){throw "Missing seed file: $seeds"}
     $clean=((Get-Content -LiteralPath $seeds -Encoding UTF8) | ForEach-Object {$_.Trim()} | Where-Object {$_ -ne '' -and $_[0] -ne '#'}) -join "`n"
     [IO.File]::WriteAllBytes($packed,[Text.Encoding]::UTF8.GetBytes($clean))

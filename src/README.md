@@ -20,7 +20,7 @@ Windows 10 / 11，.NET Framework 4.8，WinForms。单独运行上一级的 Leits
 - 标题栏的指针按钮同时控制悬停展开与外点收起。鼠标移开后保持展开，点击外部才收起，置顶时也生效。右键托盘图标或从选项菜单退出。
 - 界面支持中英双语：首次无本地词库时按系统语言初始化界面与内置词库，随时可在「选项 → 切换为 English / Switch to 中文」中一键实时切换并自动记住语言设置。
 
-![全部页的两级标签下拉框](全部页.png)
+![全部页的两级标签下拉框](all-tab.png)
 
 ## 从源码构建
 
@@ -30,4 +30,4 @@ Windows 10 / 11，.NET Framework 4.8，WinForms。单独运行上一级的 Leits
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-加上 `-Check` 会单独构建测试版并在上级 check 目录运行静默测试；加上 `-CheckSend` 会在桌面启动独立接收进程运行真实跨进程发送回归测试。短句.txt 与 phrases-en.txt 是嵌入式双语初始词库，en.txt 是英文界面文案表。已有 Leitschm.json 时优先使用本地数据。
+加上 `-Check` 会单独构建测试版并在上级 check 目录运行静默测试；加上 `-CheckSend` 会在桌面启动独立接收进程运行真实跨进程发送回归测试。phrases-zh.txt 与 phrases-en.txt 是嵌入式双语初始词库，en.txt 是英文界面文案表。已有 Leitschm.json 时优先使用本地数据。
