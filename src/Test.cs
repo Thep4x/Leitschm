@@ -452,7 +452,8 @@ public partial class Window {
             browser.SetData(DataFormats.UnicodeText,false,"链接文本");
             browser.SetData("Chromium internal source URL",false,"https://example.com");
             browser.SetData("text/plain;charset=utf-8",false,new MemoryStream(Encoding.UTF8.GetBytes("链接文本")));
-            using(var snap=CaptureClipboard(browser))Check(snap!=null&&snap.Text=="链接文本","standard browser clipboard can be backed up");
+            browser.SetData(DataFormats.Html,false,"<b>链接文本</b>\0\0");
+            using(var snap=CaptureClipboard(browser))Check(snap!=null&&snap.Text=="链接文本"&&snap.Html=="<b>链接文本</b>","avoid accumulating CF_HTML terminators");
             var webCustom=new DataObject();
             webCustom.SetData(DataFormats.UnicodeText,false,"Notion块");
             webCustom.SetData("Chromium Web Custom MIME Data Format",false,new MemoryStream(new byte[]{1}));

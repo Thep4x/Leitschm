@@ -527,6 +527,8 @@ public partial class Window {
                     var text=data.GetData(DataFormats.UnicodeText) as string;
                     if(text!=null){
                         string html=data.GetDataPresent(DataFormats.Html,false)?data.GetData(DataFormats.Html,false) as string:null;
+                        // WinForms reads the CF_HTML terminator back and appends one on write.
+                        if(html!=null)html=html.TrimEnd('\0');
                         string rtf=data.GetDataPresent(DataFormats.Rtf,false)?data.GetData(DataFormats.Rtf,false) as string:null;
                         return new ClipboardSnapshot{Text=text,Html=html,Rtf=rtf};
                     }
