@@ -7,6 +7,9 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using Timer=System.Windows.Forms.Timer;
 
+// Enable WinForms UTF-8 CF_HTML handling even when built directly with csc.exe.
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 namespace Leitschm {
 public partial class Window {
     [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr h,int id,uint mod,uint key);
